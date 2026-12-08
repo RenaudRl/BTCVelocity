@@ -322,6 +322,24 @@ handshake-host-filter = "off"
 # and the IP or name staff and health checks connect with.
 handshake-allowed-hosts = []
 
+# What to do with a plugin message a client sends on a channel that is not in plugin-channel-allowed
+# and that no proxy plugin registered (those go through PluginMessageEvent). Such a message is
+# otherwise relayed untouched to the backend.
+#   "off"     checks nothing.
+#   "observe" relays everything, counts the unlisted channels (btc_proxy_admission_total on /metrics,
+#             result "channel_observed") and logs each new channel once (default). Start here, read the
+#             log, complete the list.
+#   "enforce" drops the message (the connection stays open) and counts it ("channel_refused"). Refused
+#             at startup if plugin-channel-allowed is empty.
+# Applies to the configuration and the play phase. Keep "minecraft:*" in the list: the configuration
+# phase relays minecraft:register through the same check.
+plugin-channel-filter = "observe"
+
+# Channels a client may use: "namespace:path", or "namespace:*" for a whole namespace (a star is only
+# accepted as the last character). Default: vanilla, Floodgate, Geyser and BTC. Add what your clients'
+# mods send (for example "worldedit:cui") once observe has shown it.
+plugin-channel-allowed = ["minecraft:*", "floodgate:*", "geyser:*", "btc:*"]
+
 # New connections a single source may open per connection-rate-window-ms, status pings included,
 # counted before the handshake is read (login-ratelimit above only sees logins). The source is the
 # client address after the PROXY protocol, an IPv6 address counts as its /64. Over the limit, the

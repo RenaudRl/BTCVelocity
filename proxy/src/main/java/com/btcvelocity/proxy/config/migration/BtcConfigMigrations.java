@@ -18,6 +18,7 @@
 package com.btcvelocity.proxy.config.migration;
 
 import com.btcvelocity.proxy.bridge.BackendCircuitBreaker;
+import com.btcvelocity.proxy.security.PluginChannels;
 import com.velocitypowered.proxy.config.migration.ConfigurationMigration;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -240,6 +241,26 @@ public class BtcConfigMigrations {
                 + " cluster transfers use, and what staff and health checks connect with.",
             "advanced.handshake-allowed-hosts",
             List.of()
+        ),
+        migration(
+            "What to do with a plugin message a client sends on a channel that is not in plugin-channel-allowed\n"
+                + " and that no proxy plugin registered (those go through PluginMessageEvent); it is otherwise\n"
+                + " relayed untouched to the backend.\n"
+                + " \"off\" checks nothing. \"observe\" (default) relays everything, counts the unlisted channels\n"
+                + " (btc_proxy_admission_total, result channel_observed) and logs each new one once: run it first,\n"
+                + " read the list, then switch to \"enforce\", which drops the message (the connection stays\n"
+                + " open) and counts it (channel_refused). Enforce is refused at startup if plugin-channel-allowed\n"
+                + " is empty. Applies to the configuration and the play phase. Keep \"minecraft:*\" in the list: the\n"
+                + " configuration phase relays minecraft:register through the same check.",
+            "advanced.plugin-channel-filter",
+            "observe"
+        ),
+        migration(
+            "Channels a client may use: \"namespace:path\", or \"namespace:*\" for a whole namespace (a star only\n"
+                + " as the last character). Default: vanilla, Floodgate, Geyser and BTC. Add what your clients'\n"
+                + " mods send (for example \"worldedit:cui\") once observe has shown it.",
+            "advanced.plugin-channel-allowed",
+            PluginChannels.DEFAULT_ALLOWED
         ),
         migration(
             "New connections a single source may open per connection-rate-window-ms, status pings included,\n"

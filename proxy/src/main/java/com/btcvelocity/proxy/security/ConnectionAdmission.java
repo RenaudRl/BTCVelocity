@@ -40,7 +40,7 @@ public final class ConnectionAdmission {
 
   private static final Logger LOGGER = LogManager.getLogger(ConnectionAdmission.class);
 
-  // Bounds the log, not the behaviour: a scanner can send a new host every time.
+  // Bounds the log, not the behaviour: a scanner can send a new host (or channel) every time.
   private static final int MAX_LOGGED_HOSTS = 50;
   private static final int MAX_LOGGED_HOST_LENGTH = 64;
 
@@ -48,11 +48,15 @@ public final class ConnectionAdmission {
   private static final int IPV6_LIMIT_PREFIX_BYTES = 8;
 
   private final HandshakeHosts hosts;
+  private final PluginChannels channels;
   private final Ratelimiter<InetAddress> connectionLimiter;
   private final TrustedProxies connectionExempt;
   private final long handshakeTimeoutMillis;
   private final AdmissionStats stats;
   private final Set<String> loggedHosts = ConcurrentHashMap.newKeySet();
+  private final Set<String> loggedChannels = ConcurrentHashMap.newKeySet();
+  private final AtomicBoolean channelRefusalWarned = new AtomicBoolean();
+  private final AtomicBoolean channelCapWarned = new AtomicBoolean();
   private final AtomicBoolean refusalWarned = new AtomicBoolean();
   private final AtomicBoolean observeCapWarned = new AtomicBoolean();
   private final AtomicBoolean rateWarned = new AtomicBoolean();
@@ -73,7 +77,25 @@ public final class ConnectionAdmission {
   public ConnectionAdmission(final HandshakeHosts hosts,
       final Ratelimiter<InetAddress> connectionLimiter, final TrustedProxies connectionExempt,
       final long handshakeTimeoutMillis, final AdmissionStats stats) {
+    this(hosts, PluginChannels.of(HandshakeHosts.Mode.OFF, List.of()), connectionLimiter,
+        connectionExempt, handshakeTimeoutMillis, stats);
+  }
+
+  /**
+   * Creates the checks of one configuration, with the plugin channel policy.
+   *
+   * @param hosts the handshake host policy
+   * @param channels the plugin channels a client may use
+   * @param connectionLimiter see the shorter constructor
+   * @param connectionExempt see the shorter constructor
+   * @param handshakeTimeoutMillis see the shorter constructor
+   * @param stats the counters to feed
+   */
+  public ConnectionAdmission(final HandshakeHosts hosts, final PluginChannels channels,
+      final Ratelimiter<InetAddress> connectionLimiter, final TrustedProxies connectionExempt,
+      final long handshakeTimeoutMillis, final AdmissionStats stats) {
     this.hosts = hosts;
+    this.channels = channels;
     this.connectionLimiter = connectionLimiter;
     this.connectionExempt = connectionExempt;
     this.handshakeTimeoutMillis = handshakeTimeoutMillis;
@@ -199,6 +221,53 @@ public final class ConnectionAdmission {
       default -> { }
     }
     return verdict;
+  }
+
+  /**
+   * Judges the channel of a client plugin message that no proxy plugin registered, counts and logs
+   * what is outside the list.
+   *
+   * @param channel the channel id of the packet
+   * @return {@link HandshakeHosts.Verdict#REFUSE} if the packet must be dropped
+   */
+  public HandshakeHosts.Verdict checkChannel(final String channel) {
+    final HandshakeHosts.Verdict verdict = this.channels.check(channel);
+    switch (verdict) {
+      case OBSERVED -> {
+        this.stats.record(AdmissionStats.Result.CHANNEL_OBSERVED);
+        logObservedChannel(channel);
+      }
+      case REFUSE -> {
+        this.stats.record(AdmissionStats.Result.CHANNEL_REFUSED);
+        logRefusedChannel(channel);
+      }
+      default -> { }
+    }
+    return verdict;
+  }
+
+  private void logObservedChannel(final String channel) {
+    final String id = printable(channel);
+    if (this.loggedChannels.size() < MAX_LOGGED_HOSTS) {
+      if (this.loggedChannels.add(id)) {
+        LOGGER.info("Plugin channel '{}' is not in plugin-channel-allowed (observe mode, message "
+            + "relayed; each channel is logged once)", id);
+      }
+    } else if (this.channelCapWarned.compareAndSet(false, true)) {
+      LOGGER.info("More than {} different unlisted plugin channels seen: further ones are only "
+          + "counted (btc_proxy_admission_total)", MAX_LOGGED_HOSTS);
+    }
+  }
+
+  private void logRefusedChannel(final String channel) {
+    // Same reasoning as for hosts: the first refusal at warn, then debug, a client can send a new
+    // channel with every packet.
+    if (this.channelRefusalWarned.compareAndSet(false, true)) {
+      LOGGER.warn("Dropping a client message on plugin channel '{}': not in plugin-channel-allowed "
+          + "(further drops are logged at debug)", printable(channel));
+    } else if (LOGGER.isDebugEnabled()) {
+      LOGGER.debug("Dropping a client message on plugin channel '{}'", printable(channel));
+    }
   }
 
   private void logObserved(final String serverAddress) {

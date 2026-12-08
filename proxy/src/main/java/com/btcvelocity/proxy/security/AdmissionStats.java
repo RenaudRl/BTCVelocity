@@ -40,7 +40,11 @@ public final class AdmissionStats {
     /** A login refused because this proxy is draining (arrivee-limbo-et-reveil 1.6). */
     DRAINING,
     /** A connection closed because the client sent more packets or bytes than [packet-limiter] allows. */
-    PACKET_LIMIT
+    PACKET_LIMIT,
+    /** A client plugin message on a channel outside the allow list, seen in observe mode. */
+    CHANNEL_OBSERVED,
+    /** A client plugin message on a channel outside the allow list, dropped in enforce mode. */
+    CHANNEL_REFUSED
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);

@@ -31,6 +31,7 @@ import com.btcvelocity.proxy.security.GeyserListenerAddress;
 import com.btcvelocity.proxy.security.AdmissionStats;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
+import com.btcvelocity.proxy.security.PluginChannels;
 import com.btcvelocity.proxy.security.TrustedProxies;
 import com.velocitypowered.api.proxy.config.BackendServerConfig;
 import com.velocitypowered.api.proxy.config.ProxyConfig;
@@ -534,6 +535,25 @@ public final class VelocityConfiguration implements ProxyConfig {
       }
     }
 
+    final HandshakeHosts.Mode channelMode =
+        HandshakeHosts.Mode.parse(advanced.getPluginChannelFilter());
+    if (channelMode == null) {
+      LOGGER.error("Invalid plugin-channel-filter '{}': use off, observe or enforce",
+          advanced.getPluginChannelFilter());
+      valid = false;
+    } else if (channelMode == HandshakeHosts.Mode.ENFORCE && advanced.getPluginChannelAllowed().isEmpty()) {
+      LOGGER.error("plugin-channel-filter is 'enforce' but plugin-channel-allowed is empty: it "
+          + "would drop every client plugin message.");
+      valid = false;
+    }
+    for (String channel : advanced.getPluginChannelAllowed()) {
+      if (!PluginChannels.isValidEntry(channel)) {
+        LOGGER.error("Invalid plugin-channel-allowed entry '{}': expected namespace:path or "
+            + "namespace:*, a star only as the last character", channel);
+        valid = false;
+      }
+    }
+
     if (advanced.connectionRateLimit < 0) {
       LOGGER.error("Invalid connection-rate-limit {}: use 0 to disable or a count >= 1",
           advanced.connectionRateLimit);
@@ -961,13 +981,25 @@ public final class VelocityConfiguration implements ProxyConfig {
   }
 
   /**
+   * The plugin channels a client may use. An unreadable mode reads as off ({@link #validate()}
+   * refuses it before it is used).
+   *
+   * @return the policy
+   */
+  public PluginChannels getPluginChannels() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getPluginChannelFilter());
+    return PluginChannels.of(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getPluginChannelAllowed());
+  }
+
+  /**
    * The checks made before the handshake, as configured: host list, connection limit, deadline.
    *
    * @param stats the counters to feed, owned by the server so that a reload keeps them
    * @return a new set of checks (the connection counts start from zero)
    */
   public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats) {
-    return new ConnectionAdmission(getHandshakeHosts(),
+    return new ConnectionAdmission(getHandshakeHosts(), getPluginChannels(),
         Ratelimiters.createWindowed(advanced.getConnectionRateLimit(),
             advanced.getConnectionRateWindowMs(), MAX_RATE_LIMITED_SOURCES),
         advanced.getConnectionRateExemptNetworks(), advanced.getHandshakeTimeoutMs(), stats);
@@ -2304,6 +2336,13 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private List<String> handshakeAllowedHosts = List.of();
 
+    /** What to do with a client plugin message on a channel outside the allow list. */
+    @Expose
+    private String pluginChannelFilter = "observe";
+
+    @Expose
+    private List<String> pluginChannelAllowed = PluginChannels.DEFAULT_ALLOWED;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2462,6 +2501,9 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.geyserListener = geyser == null ? "" : String.valueOf(geyser).trim();
         this.handshakeHostFilter = String.valueOf(config.getOrElse("handshake-host-filter", "off"));
         this.handshakeAllowedHosts = entriesOf(config.get("handshake-allowed-hosts"), List.of());
+        this.pluginChannelFilter = String.valueOf(config.getOrElse("plugin-channel-filter", "observe"));
+        this.pluginChannelAllowed = entriesOf(config.get("plugin-channel-allowed"),
+            PluginChannels.DEFAULT_ALLOWED);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2549,6 +2591,14 @@ public final class VelocityConfiguration implements ProxyConfig {
 
     public List<String> getHandshakeAllowedHosts() {
       return handshakeAllowedHosts;
+    }
+
+    public String getPluginChannelFilter() {
+      return pluginChannelFilter;
+    }
+
+    public List<String> getPluginChannelAllowed() {
+      return pluginChannelAllowed;
     }
 
     public int getConnectionRateLimit() {
