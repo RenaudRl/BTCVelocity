@@ -34,6 +34,9 @@ public class ServerLoginPacket implements MinecraftPacket {
 
   private static final QuietDecoderException EMPTY_USERNAME = new QuietDecoderException("Empty username!");
 
+  private static final QuietDecoderException CONTROL_CHARACTER_USERNAME =
+      new QuietDecoderException("Username contains control characters!");
+
   private @Nullable String username;
 
   private @Nullable IdentifiedKey playerKey;
@@ -88,6 +91,9 @@ public class ServerLoginPacket implements MinecraftPacket {
     username = ProtocolUtils.readString(buf, 16);
     if (username.isEmpty()) {
       throw EMPTY_USERNAME;
+    }
+    if (containsControlCharacter(username)) {
+      throw CONTROL_CHARACTER_USERNAME;
     }
 
     if (version.noLessThan(ProtocolVersion.MINECRAFT_1_19)) {
@@ -183,5 +189,19 @@ public class ServerLoginPacket implements MinecraftPacket {
   @Override
   public boolean handle(final MinecraftSessionHandler handler) {
     return handler.handle(this);
+  }
+
+  /**
+   * Whether the name contains a control character (line break, tab, NUL...). Those forge log lines
+   * and never occur in a real name. Printable symbols stay allowed: Geyser and Floodgate prefix
+   * names with {@code .} or {@code +}.
+   */
+  private static boolean containsControlCharacter(final String username) {
+    for (int i = 0; i < username.length(); i++) {
+      if (Character.isISOControl(username.charAt(i))) {
+        return true;
+      }
+    }
+    return false;
   }
 }
