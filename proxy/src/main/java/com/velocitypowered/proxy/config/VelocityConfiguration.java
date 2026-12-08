@@ -29,6 +29,7 @@ import com.btcvelocity.proxy.config.migration.BtcConfigMigrations;
 import com.btcvelocity.proxy.observability.MetricsEndpoint;
 import com.btcvelocity.proxy.security.GeyserListenerAddress;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.BackendAddresses;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.btcvelocity.proxy.security.PluginChannels;
@@ -554,6 +555,22 @@ public final class VelocityConfiguration implements ProxyConfig {
       }
     }
 
+    final HandshakeHosts.Mode backendMode =
+        HandshakeHosts.Mode.parse(advanced.getBackendAddressFilter());
+    if (backendMode == null) {
+      LOGGER.error("Invalid backend-address-filter '{}': use off, observe or enforce",
+          advanced.getBackendAddressFilter());
+      valid = false;
+    } else if (backendMode != HandshakeHosts.Mode.OFF && advanced.getBackendAllowedNetworks().isEmpty()) {
+      LOGGER.warn("backend-allowed-networks is empty: every backend registered at run time (for "
+          + "example by CloudNet) is accepted whatever its address. List your backend networks.");
+    }
+    for (String entry : getBackendAddresses().invalidEntries()) {
+      LOGGER.error("Invalid backend-allowed-networks entry '{}' (expected address or "
+          + "address/prefix, at most /8 for IPv4 and /7 for IPv6)", entry);
+      valid = false;
+    }
+
     if (advanced.connectionRateLimit < 0) {
       LOGGER.error("Invalid connection-rate-limit {}: use 0 to disable or a count >= 1",
           advanced.connectionRateLimit);
@@ -993,13 +1010,25 @@ public final class VelocityConfiguration implements ProxyConfig {
   }
 
   /**
+   * The networks a backend registered at run time may live in. An unreadable mode reads as off
+   * ({@link #validate()} refuses it before it is used).
+   *
+   * @return the policy
+   */
+  public BackendAddresses getBackendAddresses() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getBackendAddressFilter());
+    return BackendAddresses.of(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getBackendAllowedNetworks());
+  }
+
+  /**
    * The checks made before the handshake, as configured: host list, connection limit, deadline.
    *
    * @param stats the counters to feed, owned by the server so that a reload keeps them
    * @return a new set of checks (the connection counts start from zero)
    */
   public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats) {
-    return new ConnectionAdmission(getHandshakeHosts(), getPluginChannels(),
+    return new ConnectionAdmission(getHandshakeHosts(), getPluginChannels(), getBackendAddresses(),
         Ratelimiters.createWindowed(advanced.getConnectionRateLimit(),
             advanced.getConnectionRateWindowMs(), MAX_RATE_LIMITED_SOURCES),
         advanced.getConnectionRateExemptNetworks(), advanced.getHandshakeTimeoutMs(), stats);
@@ -2343,6 +2372,14 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private List<String> pluginChannelAllowed = PluginChannels.DEFAULT_ALLOWED;
 
+    /** What to do with a backend registered at run time outside the allowed networks. */
+    @Expose
+    private String backendAddressFilter = "observe";
+
+    /** Networks (address or CIDR) a backend registered at run time may live in; empty = any. */
+    @Expose
+    private List<String> backendAllowedNetworks = List.of();
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2504,6 +2541,9 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.pluginChannelFilter = String.valueOf(config.getOrElse("plugin-channel-filter", "observe"));
         this.pluginChannelAllowed = entriesOf(config.get("plugin-channel-allowed"),
             PluginChannels.DEFAULT_ALLOWED);
+        this.backendAddressFilter =
+            String.valueOf(config.getOrElse("backend-address-filter", "observe"));
+        this.backendAllowedNetworks = entriesOf(config.get("backend-allowed-networks"), List.of());
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2599,6 +2639,14 @@ public final class VelocityConfiguration implements ProxyConfig {
 
     public List<String> getPluginChannelAllowed() {
       return pluginChannelAllowed;
+    }
+
+    public String getBackendAddressFilter() {
+      return backendAddressFilter;
+    }
+
+    public List<String> getBackendAllowedNetworks() {
+      return backendAllowedNetworks;
     }
 
     public int getConnectionRateLimit() {

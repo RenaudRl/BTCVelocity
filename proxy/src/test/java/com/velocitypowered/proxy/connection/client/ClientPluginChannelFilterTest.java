@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.BackendAddresses;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.btcvelocity.proxy.security.PluginChannels;
@@ -70,7 +71,8 @@ class ClientPluginChannelFilterTest {
   private void policy(final HandshakeHosts.Mode mode) {
     when(server.getConnectionAdmission()).thenReturn(new ConnectionAdmission(
         HandshakeHosts.of(HandshakeHosts.Mode.OFF, List.of(), List.of()),
-        PluginChannels.of(mode, PluginChannels.DEFAULT_ALLOWED), Ratelimiters.createWindowed(0, 0, 0),
+        PluginChannels.of(mode, PluginChannels.DEFAULT_ALLOWED),
+        BackendAddresses.of(HandshakeHosts.Mode.OFF, List.of()), Ratelimiters.createWindowed(0, 0, 0),
         TrustedProxies.parse(List.of()), 0, stats));
   }
 

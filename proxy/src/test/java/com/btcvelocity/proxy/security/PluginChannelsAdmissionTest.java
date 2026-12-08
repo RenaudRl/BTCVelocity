@@ -32,7 +32,8 @@ class PluginChannelsAdmissionTest {
       final AdmissionStats stats) {
     final HandshakeHosts noHosts = HandshakeHosts.of(HandshakeHosts.Mode.OFF, List.of(), List.of());
     return new ConnectionAdmission(noHosts, PluginChannels.of(mode, PluginChannels.DEFAULT_ALLOWED),
-        Ratelimiters.createWindowed(0, 0, 0), TrustedProxies.parse(List.of()), 0, stats);
+        BackendAddresses.of(HandshakeHosts.Mode.OFF, List.of()), Ratelimiters.createWindowed(0, 0, 0),
+        TrustedProxies.parse(List.of()), 0, stats);
   }
 
   @Test

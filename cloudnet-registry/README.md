@@ -16,6 +16,15 @@ d'observer.
 | Oublie **tout** | quand le canal du nœud se ferme — périmé vaut indisponible, jamais vide |
 | Publie l'occupation du proxy | `Online`, `Online-Count`, `Max-Players`, poussés, jamais sondés |
 
+### Adresses acceptées
+
+L'enregistrement passe par `ProxyServer#registerServer`, que le proxy juge contre
+`advanced.backend-allowed-networks` (CIDR) selon `advanced.backend-address-filter`
+(`off` / `observe` par défaut / `enforce`) de `velocity.toml`. Refusé, le service n'est pas enregistré,
+un avertissement est journalisé une fois par service et le compteur `backend_refused` de
+`btc_proxy_admission_total` monte ; la mise à jour suivante du service retente. Liste vide (défaut) :
+tout est accepté, avec un avertissement au démarrage.
+
 ## Ce qu'il ne fait pas, délibérément
 
 Le plugin bridge de CloudNet, côté proxy, déplaçait des joueurs de sa propre initiative :

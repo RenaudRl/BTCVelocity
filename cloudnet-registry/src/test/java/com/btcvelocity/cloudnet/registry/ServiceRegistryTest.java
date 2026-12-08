@@ -19,6 +19,7 @@ package com.btcvelocity.cloudnet.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetSocketAddress;
@@ -84,6 +85,36 @@ class ServiceRegistryTest {
     // Assert
     assertFalse(changed);
     assertTrue(this.calls.isEmpty(), "an ineligible unknown service must not touch the proxy");
+  }
+
+  @Test
+  void aServiceTheProxyRefusesIsNotRemembered() {
+    // Arrange: the proxy refuses the first attempt (address outside backend-allowed-networks)
+    var refusals = new ArrayList<String>();
+    var refusing = new ServiceRegistry(new ServiceRegistry.Registrar() {
+      @Override
+      public void register(String name, InetSocketAddress address) {
+        refusals.add(name);
+        if (refusals.size() == 1) {
+          throw new IllegalArgumentException("outside backend-allowed-networks");
+        }
+      }
+
+      @Override
+      public void unregister(String name) {
+        refusals.add("unregister:" + name);
+      }
+    });
+    var id = UUID.randomUUID();
+
+    // Act
+    assertThrows(IllegalArgumentException.class, () -> refusing.apply(view(id, "BtcCore0-1", true)));
+    var retry = refusing.apply(view(id, "BtcCore0-1", true));
+
+    // Assert: a refusal leaves no trace, and the next update tries again
+    assertTrue(retry);
+    assertEquals(List.of("BtcCore0-1", "BtcCore0-1"), refusals);
+    assertEquals(List.of("BtcCore0-1"), refusing.registeredNames());
   }
 
   @Test

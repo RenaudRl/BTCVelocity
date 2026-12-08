@@ -28,6 +28,9 @@ import eu.cloudnetservice.driver.service.ServiceLifeCycle;
 import eu.cloudnetservice.wrapper.event.ServiceInfoPropertiesConfigureEvent;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 
 /**
@@ -49,6 +52,7 @@ public final class CloudNetServiceListener {
   private final Logger logger;
   private final ProxyServer proxy;
   private final ServiceRegistry registry;
+  private final Set<UUID> refused = ConcurrentHashMap.newKeySet();
 
   public CloudNetServiceListener(Logger logger, ProxyServer proxy, ServiceRegistry registry) {
     this.logger = logger;
@@ -107,7 +111,20 @@ public final class CloudNetServiceListener {
   }
 
   void accept(ServiceView view) {
-    if (this.registry.apply(view)) {
+    boolean changed;
+    try {
+      changed = this.registry.apply(view);
+    } catch (IllegalArgumentException rejection) {
+      // Must not reach CloudNet's event thread. The service asks again on its next update, so the
+      // warning is given once per service.
+      if (this.refused.add(view.uniqueId())) {
+        this.logger.warn("The proxy refused CloudNet service {} at {}: {}", view.name(),
+            view.address(), rejection.getMessage());
+      }
+      return;
+    }
+    this.refused.remove(view.uniqueId());
+    if (changed) {
       if (view.eligible()) {
         this.logger.info("Registered CloudNet service {} at {}", view.name(), view.address());
       } else {

@@ -20,6 +20,7 @@ package com.btcvelocity.proxy.security;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiter;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiters;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.UnknownHostException;
 import java.util.List;
@@ -49,12 +50,14 @@ public final class ConnectionAdmission {
 
   private final HandshakeHosts hosts;
   private final PluginChannels channels;
+  private final BackendAddresses backends;
   private final Ratelimiter<InetAddress> connectionLimiter;
   private final TrustedProxies connectionExempt;
   private final long handshakeTimeoutMillis;
   private final AdmissionStats stats;
   private final Set<String> loggedHosts = ConcurrentHashMap.newKeySet();
   private final Set<String> loggedChannels = ConcurrentHashMap.newKeySet();
+  private final Set<String> loggedBackends = ConcurrentHashMap.newKeySet();
   private final AtomicBoolean channelRefusalWarned = new AtomicBoolean();
   private final AtomicBoolean channelCapWarned = new AtomicBoolean();
   private final AtomicBoolean refusalWarned = new AtomicBoolean();
@@ -77,25 +80,29 @@ public final class ConnectionAdmission {
   public ConnectionAdmission(final HandshakeHosts hosts,
       final Ratelimiter<InetAddress> connectionLimiter, final TrustedProxies connectionExempt,
       final long handshakeTimeoutMillis, final AdmissionStats stats) {
-    this(hosts, PluginChannels.of(HandshakeHosts.Mode.OFF, List.of()), connectionLimiter,
+    this(hosts, PluginChannels.of(HandshakeHosts.Mode.OFF, List.of()),
+        BackendAddresses.of(HandshakeHosts.Mode.OFF, List.of()), connectionLimiter,
         connectionExempt, handshakeTimeoutMillis, stats);
   }
 
   /**
-   * Creates the checks of one configuration, with the plugin channel policy.
+   * Creates the checks of one configuration, with every policy.
    *
    * @param hosts the handshake host policy
    * @param channels the plugin channels a client may use
+   * @param backends the networks a backend registered at run time may live in
    * @param connectionLimiter see the shorter constructor
    * @param connectionExempt see the shorter constructor
    * @param handshakeTimeoutMillis see the shorter constructor
    * @param stats the counters to feed
    */
   public ConnectionAdmission(final HandshakeHosts hosts, final PluginChannels channels,
-      final Ratelimiter<InetAddress> connectionLimiter, final TrustedProxies connectionExempt,
-      final long handshakeTimeoutMillis, final AdmissionStats stats) {
+      final BackendAddresses backends, final Ratelimiter<InetAddress> connectionLimiter,
+      final TrustedProxies connectionExempt, final long handshakeTimeoutMillis,
+      final AdmissionStats stats) {
     this.hosts = hosts;
     this.channels = channels;
+    this.backends = backends;
     this.connectionLimiter = connectionLimiter;
     this.connectionExempt = connectionExempt;
     this.handshakeTimeoutMillis = handshakeTimeoutMillis;
@@ -244,6 +251,39 @@ public final class ConnectionAdmission {
       default -> { }
     }
     return verdict;
+  }
+
+  /**
+   * Judges the address of a backend being registered at run time, counts and logs what is outside
+   * the list.
+   *
+   * @param name the server name, for the log
+   * @param address the address of the server
+   * @return {@link HandshakeHosts.Verdict#REFUSE} if the registration must be refused
+   */
+  public HandshakeHosts.Verdict checkBackend(final String name, final InetSocketAddress address) {
+    final HandshakeHosts.Verdict verdict = this.backends.check(address);
+    switch (verdict) {
+      case OBSERVED -> {
+        this.stats.record(AdmissionStats.Result.BACKEND_OBSERVED);
+        logBackend(name, address, "observe mode, registered anyway");
+      }
+      case REFUSE -> {
+        this.stats.record(AdmissionStats.Result.BACKEND_REFUSED);
+        logBackend(name, address, "registration refused");
+      }
+      default -> { }
+    }
+    return verdict;
+  }
+
+  // A plugin re-registers on every update (CloudNet publishes one every few seconds): once per
+  // server name, bounded, so that a persistent misconfiguration does not fill the log.
+  private void logBackend(final String name, final InetSocketAddress address, final String outcome) {
+    if (this.loggedBackends.size() < MAX_LOGGED_HOSTS && this.loggedBackends.add(printable(name))) {
+      LOGGER.warn("Backend '{}' registered at {} is outside backend-allowed-networks ({})",
+          printable(name), address, outcome);
+    }
   }
 
   private void logObservedChannel(final String channel) {

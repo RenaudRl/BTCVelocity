@@ -44,7 +44,11 @@ public final class AdmissionStats {
     /** A client plugin message on a channel outside the allow list, seen in observe mode. */
     CHANNEL_OBSERVED,
     /** A client plugin message on a channel outside the allow list, dropped in enforce mode. */
-    CHANNEL_REFUSED
+    CHANNEL_REFUSED,
+    /** A backend registered at run time outside the allowed networks, seen in observe mode. */
+    BACKEND_OBSERVED,
+    /** A backend registered at run time outside the allowed networks, registration refused. */
+    BACKEND_REFUSED
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);

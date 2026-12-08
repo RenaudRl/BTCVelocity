@@ -58,6 +58,7 @@ import com.btcvelocity.proxy.redis.VelocityRedis;
 import com.btcvelocity.proxy.redis.depot.player.PlayerEntry;
 import com.btcvelocity.proxy.security.AdmissionStats;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.btcvelocity.proxy.storage.PostgresConfiguration;
 import com.btcvelocity.proxy.storage.PostgresPool;
 import com.btcvelocity.proxy.storage.VelocityStorageService;
@@ -1673,6 +1674,12 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
   @Override
   public VelocityRegisteredServer registerServer(final ServerInfo server) {
+    // The plugin entry point: the servers of velocity.toml go through ServerMap directly.
+    if (getConnectionAdmission().checkBackend(server.getName(), server.getAddress())
+        == HandshakeHosts.Verdict.REFUSE) {
+      throw new IllegalArgumentException("Backend " + server.getName() + " at "
+          + server.getAddress() + " is outside backend-allowed-networks");
+    }
     return servers.register(server);
   }
 
