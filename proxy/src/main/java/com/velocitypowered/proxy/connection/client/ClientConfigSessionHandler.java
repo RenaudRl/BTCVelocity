@@ -107,6 +107,17 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
   @Override
   public boolean handle(final ClientSettingsPacket packet) {
     player.setClientSettings(packet);
+    // Settings already known are replayed when the backend enters CONFIG; settings arriving
+    // later must reach that backend too (upstream #1891), else it keeps raw translation keys.
+    VelocityServerConnection targetServer = player.getConnectionInFlightOrConnectedServer();
+    if (targetServer != null) {
+      MinecraftConnection backend = targetServer.getConnection();
+      if (backend != null
+          && (backend.getState() == StateRegistry.CONFIG
+              || backend.getState() == StateRegistry.PLAY)) {
+        backend.write(packet);
+      }
+    }
     return true;
   }
 
