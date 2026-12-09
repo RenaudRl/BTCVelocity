@@ -342,6 +342,26 @@ public class BtcConfigMigrations {
             "advanced.attack-duration-seconds",
             300
         ),
+        migration(
+            "Handshake deadline, in milliseconds, while the attack mode enforces. Only ever tighter than\n"
+                + " handshake-timeout-ms (a looser value is ignored); 0 = not tightened.",
+            "advanced.attack-handshake-timeout-ms",
+            2000
+        ),
+        migration(
+            "Deadline to finish the login once the handshake is in, in milliseconds, while the attack mode\n"
+                + " enforces. Only ever tighter than the usual 30 s; 0 = not tightened.",
+            "advanced.attack-login-timeout-ms",
+            10000
+        ),
+        migration(
+            "Connections a single source may open per connection-rate-window-ms while the attack mode\n"
+                + " enforces, status pings included, even when connection-rate-limit is 0. CAUTION: behind one NAT, or\n"
+                + " a load balancer WITHOUT the PROXY protocol, all players are ONE source and this locks them out for\n"
+                + " the length of the attack. 0 keeps the usual limit as it is.",
+            "advanced.attack-connection-rate-limit",
+            10
+        ),
 
         // [observability]
         migration(

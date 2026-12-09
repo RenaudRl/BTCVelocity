@@ -21,50 +21,59 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
 import com.btcvelocity.proxy.security.AttackModeSettings;
+import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The attack-mode keys: observe and no automatic switch as shipped, refused when unusable. */
 class AttackModeConfigTest {
 
-  private static final String MODE = "attack-mode = \"observe\"";
-  private static final String TRIGGER = "attack-trigger-count = 0";
-  private static final String WINDOW = "attack-trigger-window-seconds = 10";
-  private static final String DURATION = "attack-duration-seconds = 300";
+  private static final AttackModeSettings SHIPPED = new AttackModeSettings(
+      HandshakeHosts.Mode.OBSERVE, 0, 10_000, 300_000, 2_000, 10_000, 10);
 
-  private static VelocityConfiguration read(final Path dir, final String mode, final String trigger,
-      final String window, final String duration) throws IOException {
+  /**
+   * Reads the shipped file with some lines replaced.
+   *
+   * @param overrides {@code key = value} lines; each replaces the shipped line of that key (which
+   *                  must exist), or removes it when the value is empty
+   */
+  private static VelocityConfiguration read(final Path dir, final String... overrides)
+      throws IOException {
     final Path secret = dir.resolve("forwarding.secret");
     Files.writeString(secret, "secret");
-    final String text;
+    String text;
     try (InputStream in = VelocityConfiguration.class.getClassLoader()
         .getResourceAsStream("default-velocity.toml")) {
       text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
-    for (String shipped : new String[] {MODE, TRIGGER, WINDOW, DURATION}) {
-      assertTrue(text.contains(shipped), shipped + " must ship in the default file");
+    for (String override : overrides) {
+      final String key = override.substring(0, override.indexOf(" = "));
+      final Pattern line = Pattern.compile("(?m)^" + Pattern.quote(key) + " = .*$");
+      assertTrue(line.matcher(text).find(), key + " must ship in the default file");
+      text = line.matcher(text).replaceFirst(
+          Matcher.quoteReplacement(override.endsWith(" = ") ? "" : override));
     }
     final Path file = dir.resolve("velocity.toml");
-    Files.writeString(file, text.replace(MODE, mode).replace(TRIGGER, trigger)
-        .replace(WINDOW, window).replace(DURATION, duration)
-        .replace("forwarding-secret-file = \"forwarding.secret\"",
-            "forwarding-secret-file = '" + secret + "'"), StandardCharsets.UTF_8);
+    Files.writeString(file, text.replace("forwarding-secret-file = \"forwarding.secret\"",
+        "forwarding-secret-file = '" + secret + "'"), StandardCharsets.UTF_8);
     return VelocityConfiguration.read(file);
   }
 
-  private static final AttackModeSettings SHIPPED =
-      new AttackModeSettings(HandshakeHosts.Mode.OBSERVE, 0, 10_000, 300_000);
-
   @Test
   void theShippedFileObservesAndNeverSwitchesByItself(@TempDir final Path dir) throws IOException {
-    final VelocityConfiguration config = read(dir, MODE, TRIGGER, WINDOW, DURATION);
+    final VelocityConfiguration config = read(dir);
 
     assertTrue(config.validate());
     assertEquals(SHIPPED, config.getAttackModeSettings());
@@ -72,7 +81,10 @@ class AttackModeConfigTest {
 
   @Test
   void keysMissingFromAnOldFileMeanTheShippedValues(@TempDir final Path dir) throws IOException {
-    final VelocityConfiguration config = read(dir, "", "", "", "");
+    final VelocityConfiguration config = read(dir, "attack-mode = ", "attack-trigger-count = ",
+        "attack-trigger-window-seconds = ", "attack-duration-seconds = ",
+        "attack-handshake-timeout-ms = ", "attack-login-timeout-ms = ",
+        "attack-connection-rate-limit = ");
 
     assertTrue(config.validate());
     assertEquals(SHIPPED, config.getAttackModeSettings());
@@ -82,17 +94,17 @@ class AttackModeConfigTest {
   void theValuesAreReadInMilliseconds(@TempDir final Path dir) throws IOException {
     final VelocityConfiguration config = read(dir, "attack-mode = \"ENFORCE\"",
         "attack-trigger-count = 50", "attack-trigger-window-seconds = 30",
-        "attack-duration-seconds = 600");
+        "attack-duration-seconds = 600", "attack-handshake-timeout-ms = 1500",
+        "attack-login-timeout-ms = 8000", "attack-connection-rate-limit = 3");
 
     assertTrue(config.validate());
-    assertEquals(new AttackModeSettings(HandshakeHosts.Mode.ENFORCE, 50, 30_000, 600_000),
-        config.getAttackModeSettings());
+    assertEquals(new AttackModeSettings(HandshakeHosts.Mode.ENFORCE, 50, 30_000, 600_000, 1_500,
+        8_000, 3), config.getAttackModeSettings());
   }
 
   @Test
   void anUnreadableModeReadsAsOff(@TempDir final Path dir) throws IOException {
-    final VelocityConfiguration config = read(dir, "attack-mode = \"block\"", TRIGGER, WINDOW,
-        DURATION);
+    final VelocityConfiguration config = read(dir, "attack-mode = \"block\"");
 
     assertFalse(config.validate());
     assertEquals(HandshakeHosts.Mode.OFF, config.getAttackModeSettings().mode());
@@ -101,15 +113,58 @@ class AttackModeConfigTest {
   @Test
   void unusableValuesAreRefused(@TempDir final Path dir) throws IOException {
     for (String bad : new String[] {"\"\"", "true", "7"}) {
-      assertFalse(read(dir, "attack-mode = " + bad, TRIGGER, WINDOW, DURATION).validate(), bad);
+      assertFalse(read(dir, "attack-mode = " + bad).validate(), bad);
     }
-    assertFalse(read(dir, MODE, "attack-trigger-count = -1", WINDOW, DURATION).validate());
-    assertFalse(read(dir, MODE, "attack-trigger-count = 5", "attack-trigger-window-seconds = 0",
-        DURATION).validate());
-    assertTrue(read(dir, MODE, TRIGGER, "attack-trigger-window-seconds = 0", DURATION).validate(),
+    assertFalse(read(dir, "attack-trigger-count = -1").validate());
+    assertFalse(read(dir, "attack-trigger-count = 5", "attack-trigger-window-seconds = 0").validate());
+    assertTrue(read(dir, "attack-trigger-window-seconds = 0").validate(),
         "the window does not matter while the threshold is 0");
-    assertFalse(read(dir, MODE, TRIGGER, WINDOW, "attack-duration-seconds = 0").validate());
-    assertTrue(read(dir, "attack-mode = \"off\"", TRIGGER, WINDOW, "attack-duration-seconds = 0")
-        .validate(), "the duration does not matter while the mode is off");
+    assertFalse(read(dir, "attack-duration-seconds = 0").validate());
+    assertTrue(read(dir, "attack-mode = \"off\"", "attack-duration-seconds = 0").validate(),
+        "the duration does not matter while the mode is off");
+    assertFalse(read(dir, "attack-handshake-timeout-ms = -1").validate());
+    assertFalse(read(dir, "attack-login-timeout-ms = -1").validate());
+    assertFalse(read(dir, "attack-connection-rate-limit = -1").validate());
+  }
+
+  @Test
+  void theAdmissionTightensItsLimitsOnlyWhileTheModeEnforces(@TempDir final Path dir)
+      throws IOException {
+    final VelocityConfiguration config = read(dir, "attack-mode = \"enforce\"",
+        "connection-rate-limit = 50", "attack-connection-rate-limit = 1",
+        "handshake-timeout-ms = 5000");
+    final AdmissionStats stats = new AdmissionStats();
+    final AttackMode attack = new AttackMode(System::currentTimeMillis, stats);
+    attack.configure(config.getAttackModeSettings());
+    final ConnectionAdmission admission = config.createConnectionAdmission(stats, attack);
+    final InetAddress client = InetAddress.ofLiteral("203.0.113.9");
+
+    assertEquals(5_000, admission.handshakeTimeoutMillis());
+    assertTrue(admission.admitConnection(client));
+    assertTrue(admission.admitConnection(client));
+
+    attack.start();
+
+    assertEquals(2_000, admission.handshakeTimeoutMillis());
+    assertEquals(10_000, admission.loginTimeoutMillis(30_000));
+    assertTrue(admission.admitConnection(client));
+    assertFalse(admission.admitConnection(client));
+  }
+
+  @Test
+  void anAttackLimitOfZeroKeepsTheUsualLimit(@TempDir final Path dir) throws IOException {
+    final VelocityConfiguration config = read(dir, "attack-mode = \"enforce\"",
+        "connection-rate-limit = 2", "attack-connection-rate-limit = 0");
+    final AdmissionStats stats = new AdmissionStats();
+    final AttackMode attack = new AttackMode(System::currentTimeMillis, stats);
+    attack.configure(config.getAttackModeSettings());
+    final ConnectionAdmission admission = config.createConnectionAdmission(stats, attack);
+    final InetAddress client = InetAddress.ofLiteral("203.0.113.9");
+
+    attack.start();
+
+    assertTrue(admission.admitConnection(client));
+    assertTrue(admission.admitConnection(client));
+    assertFalse(admission.admitConnection(client), "the usual limit of 2, not unlimited");
   }
 }

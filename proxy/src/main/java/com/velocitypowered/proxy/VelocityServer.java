@@ -705,7 +705,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(configuration.getLoginRatelimit());
     attackMode.configure(configuration.getAttackModeSettings());
     admissionStats.onRecord(attackMode::onEvent);
-    connectionAdmission = configuration.createConnectionAdmission(admissionStats);
+    connectionAdmission = configuration.createConnectionAdmission(admissionStats, attackMode);
     commandRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getCommandRatelimit());
     tabCompleteRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getTabCompleteRatelimit());
     loadPlugins();
@@ -948,7 +948,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     commandManager.setAnnounceProxyCommands(newConfiguration.isAnnounceProxyCommands());
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
     attackMode.configure(newConfiguration.getAttackModeSettings());
-    connectionAdmission = newConfiguration.createConnectionAdmission(admissionStats);
+    connectionAdmission = newConfiguration.createConnectionAdmission(admissionStats, attackMode);
     this.configuration = newConfiguration;
     eventManager.fireAndForget(new ProxyReloadEvent());
 

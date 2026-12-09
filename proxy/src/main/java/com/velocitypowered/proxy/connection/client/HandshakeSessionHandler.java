@@ -236,14 +236,15 @@ public class HandshakeSessionHandler implements MinecraftSessionHandler {
   }
 
   private void scheduleLoginTimeout(InitialInboundConnection ic) {
-    if (LOGIN_TIMEOUT_MILLIS <= 0) {
+    final long loginTimeoutMillis = server.getConnectionAdmission().loginTimeoutMillis(LOGIN_TIMEOUT_MILLIS);
+    if (loginTimeoutMillis <= 0) {
       return;
     }
     final ScheduledFuture<?> timeout = connection.eventLoop().schedule(() -> {
       if (!connection.isClosed() && connection.getState() == StateRegistry.LOGIN) {
         ic.disconnectQuietly(Component.translatable("multiplayer.disconnect.slow_login"));
       }
-    }, LOGIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    }, loginTimeoutMillis, TimeUnit.MILLISECONDS);
     connection.getChannel().closeFuture().addListener(future -> timeout.cancel(false));
   }
 

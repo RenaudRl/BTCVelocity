@@ -52,9 +52,11 @@ public final class ConnectionAdmission {
   private final PluginChannels channels;
   private final BackendAddresses backends;
   private final Ratelimiter<InetAddress> connectionLimiter;
+  private final Ratelimiter<InetAddress> attackConnectionLimiter;
   private final TrustedProxies connectionExempt;
   private final long handshakeTimeoutMillis;
   private final AdmissionStats stats;
+  private final AttackMode attackMode;
   private final Set<String> loggedHosts = ConcurrentHashMap.newKeySet();
   private final Set<String> loggedChannels = ConcurrentHashMap.newKeySet();
   private final Set<String> loggedBackends = ConcurrentHashMap.newKeySet();
@@ -100,13 +102,37 @@ public final class ConnectionAdmission {
       final BackendAddresses backends, final Ratelimiter<InetAddress> connectionLimiter,
       final TrustedProxies connectionExempt, final long handshakeTimeoutMillis,
       final AdmissionStats stats) {
+    this(hosts, channels, backends, connectionLimiter, connectionLimiter, connectionExempt,
+        handshakeTimeoutMillis, stats, new AttackMode(System::currentTimeMillis, stats));
+  }
+
+  /**
+   * Creates the checks of one configuration, with every policy and the attack mode they obey.
+   *
+   * @param hosts the handshake host policy
+   * @param channels the plugin channels a client may use
+   * @param backends the networks a backend registered at run time may live in
+   * @param connectionLimiter see the shorter constructor
+   * @param attackConnectionLimiter the limiter used instead of {@code connectionLimiter} while the
+   *                                attack mode tightens (the same instance to keep the usual one)
+   * @param connectionExempt see the shorter constructor
+   * @param handshakeTimeoutMillis see the shorter constructor
+   * @param stats the counters to feed
+   * @param attackMode the proxy's attack mode, owned by the server
+   */
+  public ConnectionAdmission(final HandshakeHosts hosts, final PluginChannels channels,
+      final BackendAddresses backends, final Ratelimiter<InetAddress> connectionLimiter,
+      final Ratelimiter<InetAddress> attackConnectionLimiter, final TrustedProxies connectionExempt,
+      final long handshakeTimeoutMillis, final AdmissionStats stats, final AttackMode attackMode) {
     this.hosts = hosts;
     this.channels = channels;
     this.backends = backends;
     this.connectionLimiter = connectionLimiter;
+    this.attackConnectionLimiter = attackConnectionLimiter;
     this.connectionExempt = connectionExempt;
     this.handshakeTimeoutMillis = handshakeTimeoutMillis;
     this.stats = stats;
+    this.attackMode = attackMode;
   }
 
   /**
@@ -124,12 +150,23 @@ public final class ConnectionAdmission {
   }
 
   /**
-   * How long a connection may take to send its handshake.
+   * How long a connection may take to send its handshake: the configured deadline, tightened while
+   * the attack mode tightens.
    *
    * @return milliseconds, 0 when there is no deadline
    */
   public long handshakeTimeoutMillis() {
-    return this.handshakeTimeoutMillis;
+    return this.attackMode.handshakeTimeoutMillis(this.handshakeTimeoutMillis);
+  }
+
+  /**
+   * How long a connection that has sent its handshake may take to finish the login.
+   *
+   * @param normalMillis the usual deadline, 0 = none
+   * @return milliseconds, 0 when there is no deadline
+   */
+  public long loginTimeoutMillis(final long normalMillis) {
+    return this.attackMode.loginTimeoutMillis(normalMillis);
   }
 
   /**
@@ -140,13 +177,19 @@ public final class ConnectionAdmission {
    * @return {@code false} if the source opened too many connections: close this one
    */
   public boolean admitConnection(final InetAddress source) {
-    if (this.connectionExempt.contains(source) || this.connectionLimiter.attempt(limitKey(source))) {
+    if (this.connectionExempt.contains(source)) {
+      return true;
+    }
+    final Ratelimiter<InetAddress> limiter =
+        this.attackMode.isTightening() ? this.attackConnectionLimiter : this.connectionLimiter;
+    if (limiter.attempt(limitKey(source))) {
       return true;
     }
     this.stats.record(AdmissionStats.Result.RATE_LIMITED);
     if (this.rateWarned.compareAndSet(false, true)) {
       LOGGER.warn("Connection rate limit reached by {}: closing its connections until the window "
-          + "ends (connection-rate-limit; further ones are logged at debug)", LogAddress.mask(source));
+          + "ends (connection-rate-limit, or attack-connection-rate-limit during an attack; further "
+          + "ones are logged at debug)", LogAddress.mask(source));
     } else if (LOGGER.isDebugEnabled()) {
       LOGGER.debug("Connection rate limit reached by {}", LogAddress.mask(source));
     }

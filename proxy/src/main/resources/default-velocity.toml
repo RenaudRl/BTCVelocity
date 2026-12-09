@@ -404,6 +404,21 @@ attack-trigger-window-seconds = 10
 # goes on renews it: the return needs a calm of that length. /velocity attackmode on lasts as long.
 attack-duration-seconds = 300
 
+# What "enforce" tightens, for as long as the mode is on. Each value is only ever TIGHTER than the
+# usual one (handshake-timeout-ms, the 30 s login deadline, connection-rate-limit): a looser attack
+# value is ignored. 0 = that check is not tightened.
+# Handshake deadline, in milliseconds (usual: handshake-timeout-ms, 0 = none).
+attack-handshake-timeout-ms = 2000
+
+# Deadline to finish the login once the handshake is in, in milliseconds (usual: 30 s).
+attack-login-timeout-ms = 10000
+
+# Connections a single source may open per connection-rate-window-ms, status pings included, even
+# when connection-rate-limit is 0. Same CAUTION as connection-rate-limit: behind one NAT, or a load
+# balancer WITHOUT the PROXY protocol, all players are ONE source and this locks them out for the
+# length of the attack. 0 keeps the usual limit as it is.
+attack-connection-rate-limit = 10
+
 # Enables TCP fast open support on the proxy. Requires the proxy to run on Linux.
 tcp-fast-open = false
 

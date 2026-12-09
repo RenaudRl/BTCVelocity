@@ -27,11 +27,19 @@ package com.btcvelocity.proxy.security;
  * @param triggerWindowMillis the window those events are counted in
  * @param durationMillis how long the mode lasts after the last switch-on, before it returns to
  *                       normal on its own
+ * @param handshakeTimeoutMillis the handshake deadline while the mode tightens; 0 = not tightened.
+ *                               Never looser than the usual one
+ * @param loginTimeoutMillis the deadline to finish the login while the mode tightens; 0 = not
+ *                           tightened. Never looser than the usual one
+ * @param connectionRateLimit connections a source may open per {@code connection-rate-window-ms}
+ *                            while the mode tightens; 0 = the usual limit stays
  */
 public record AttackModeSettings(HandshakeHosts.Mode mode, int triggerCount,
-                                 long triggerWindowMillis, long durationMillis) {
+                                 long triggerWindowMillis, long durationMillis,
+                                 long handshakeTimeoutMillis, long loginTimeoutMillis,
+                                 int connectionRateLimit) {
 
   /** Attack mode switched off in the configuration: nothing ever happens. */
   public static final AttackModeSettings OFF =
-      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1);
+      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1, 0, 0, 0);
 }

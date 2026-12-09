@@ -29,6 +29,7 @@ import com.btcvelocity.proxy.config.migration.BtcConfigMigrations;
 import com.btcvelocity.proxy.observability.MetricsEndpoint;
 import com.btcvelocity.proxy.security.GeyserListenerAddress;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
 import com.btcvelocity.proxy.security.AttackModeSettings;
 import com.btcvelocity.proxy.security.BackendAddresses;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
@@ -51,6 +52,7 @@ import com.velocitypowered.proxy.config.migration.PingPassthroughMigration;
 import com.velocitypowered.proxy.config.migration.TransferIntegrationMigration;
 import com.velocitypowered.proxy.util.AddressUtil;
 import com.velocitypowered.proxy.util.MotdRenderer;
+import com.velocitypowered.proxy.util.ratelimit.Ratelimiter;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiters;
 import java.io.IOException;
 import java.io.InputStream;
@@ -581,6 +583,17 @@ public final class VelocityConfiguration implements ProxyConfig {
           advanced.attackDurationSeconds);
       valid = false;
     }
+    if (advanced.attackHandshakeTimeoutMs < 0 || advanced.attackLoginTimeoutMs < 0) {
+      LOGGER.error("Invalid attack-handshake-timeout-ms {} or attack-login-timeout-ms {}: use 0 "
+          + "to keep the usual deadline or milliseconds >= 1", advanced.attackHandshakeTimeoutMs,
+          advanced.attackLoginTimeoutMs);
+      valid = false;
+    }
+    if (advanced.attackConnectionRateLimit < 0) {
+      LOGGER.error("Invalid attack-connection-rate-limit {}: use 0 to keep the usual limit or a "
+          + "count >= 1", advanced.attackConnectionRateLimit);
+      valid = false;
+    }
     if (advanced.attackTriggerCount < 0) {
       LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count >= 1",
           advanced.attackTriggerCount);
@@ -1047,11 +1060,19 @@ public final class VelocityConfiguration implements ProxyConfig {
    * @param stats the counters to feed, owned by the server so that a reload keeps them
    * @return a new set of checks (the connection counts start from zero)
    */
-  public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats) {
+  public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats,
+      final AttackMode attackMode) {
+    final Ratelimiter<InetAddress> usual = Ratelimiters.createWindowed(
+        advanced.getConnectionRateLimit(), advanced.getConnectionRateWindowMs(),
+        MAX_RATE_LIMITED_SOURCES);
+    // The same instance when the attack limit is 0: the usual limit stays, its counts included.
+    // The window is clamped: validate() only checks it while the usual limit is on.
+    final Ratelimiter<InetAddress> tightened = advanced.getAttackConnectionRateLimit() <= 0 ? usual
+        : Ratelimiters.createWindowed(advanced.getAttackConnectionRateLimit(),
+            Math.max(1, advanced.getConnectionRateWindowMs()), MAX_RATE_LIMITED_SOURCES);
     return new ConnectionAdmission(getHandshakeHosts(), getPluginChannels(), getBackendAddresses(),
-        Ratelimiters.createWindowed(advanced.getConnectionRateLimit(),
-            advanced.getConnectionRateWindowMs(), MAX_RATE_LIMITED_SOURCES),
-        advanced.getConnectionRateExemptNetworks(), advanced.getHandshakeTimeoutMs(), stats);
+        usual, tightened, advanced.getConnectionRateExemptNetworks(),
+        advanced.getHandshakeTimeoutMs(), stats, attackMode);
   }
 
   /**
@@ -1064,7 +1085,8 @@ public final class VelocityConfiguration implements ProxyConfig {
     final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getAttackMode());
     return new AttackModeSettings(mode == null ? HandshakeHosts.Mode.OFF : mode,
         advanced.getAttackTriggerCount(), advanced.getAttackTriggerWindowSeconds() * 1_000L,
-        advanced.getAttackDurationSeconds() * 1_000L);
+        advanced.getAttackDurationSeconds() * 1_000L, advanced.getAttackHandshakeTimeoutMs(),
+        advanced.getAttackLoginTimeoutMs(), advanced.getAttackConnectionRateLimit());
   }
 
   /**
@@ -2428,6 +2450,18 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private int attackDurationSeconds = 300;
 
+    /** Handshake deadline while the attack mode tightens; 0 = not tightened. */
+    @Expose
+    private int attackHandshakeTimeoutMs = 2000;
+
+    /** Deadline to finish the login while the attack mode tightens; 0 = not tightened. */
+    @Expose
+    private int attackLoginTimeoutMs = 10000;
+
+    /** Connections per source per connection-rate-window-ms while tightened; 0 = the usual limit. */
+    @Expose
+    private int attackConnectionRateLimit = 10;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2596,6 +2630,9 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.attackTriggerCount = config.getIntOrElse("attack-trigger-count", 0);
         this.attackTriggerWindowSeconds = config.getIntOrElse("attack-trigger-window-seconds", 10);
         this.attackDurationSeconds = config.getIntOrElse("attack-duration-seconds", 300);
+        this.attackHandshakeTimeoutMs = config.getIntOrElse("attack-handshake-timeout-ms", 2000);
+        this.attackLoginTimeoutMs = config.getIntOrElse("attack-login-timeout-ms", 10000);
+        this.attackConnectionRateLimit = config.getIntOrElse("attack-connection-rate-limit", 10);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2717,6 +2754,18 @@ public final class VelocityConfiguration implements ProxyConfig {
       return attackDurationSeconds;
     }
 
+    public int getAttackHandshakeTimeoutMs() {
+      return attackHandshakeTimeoutMs;
+    }
+
+    public int getAttackLoginTimeoutMs() {
+      return attackLoginTimeoutMs;
+    }
+
+    public int getAttackConnectionRateLimit() {
+      return attackConnectionRateLimit;
+    }
+
     public int getConnectionRateLimit() {
       return connectionRateLimit;
     }
@@ -2827,6 +2876,9 @@ public final class VelocityConfiguration implements ProxyConfig {
           + ", attackTriggerCount=" + attackTriggerCount
           + ", attackTriggerWindowSeconds=" + attackTriggerWindowSeconds
           + ", attackDurationSeconds=" + attackDurationSeconds
+          + ", attackHandshakeTimeoutMs=" + attackHandshakeTimeoutMs
+          + ", attackLoginTimeoutMs=" + attackLoginTimeoutMs
+          + ", attackConnectionRateLimit=" + attackConnectionRateLimit
           + ", connectionRateLimit=" + connectionRateLimit
           + ", connectionRateWindowMs=" + connectionRateWindowMs
           + ", handshakeTimeoutMs=" + handshakeTimeoutMs

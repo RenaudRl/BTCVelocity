@@ -199,6 +199,34 @@ public final class AttackMode {
   }
 
   /**
+   * The handshake deadline to apply to a new connection.
+   *
+   * @param normalMillis the usual deadline, 0 = none
+   * @return the tighter of the usual and the attack one while tightening, else the usual one
+   */
+  public long handshakeTimeoutMillis(final long normalMillis) {
+    return tighter(normalMillis, isTightening() ? this.settings.handshakeTimeoutMillis() : 0);
+  }
+
+  /**
+   * The deadline to finish the login, for a connection that has just sent its handshake.
+   *
+   * @param normalMillis the usual deadline, 0 = none
+   * @return the tighter of the usual and the attack one while tightening, else the usual one
+   */
+  public long loginTimeoutMillis(final long normalMillis) {
+    return tighter(normalMillis, isTightening() ? this.settings.loginTimeoutMillis() : 0);
+  }
+
+  /** A deadline of 0 or less means none: the attack one fills the gap, never loosens a deadline. */
+  private static long tighter(final long normalMillis, final long attackMillis) {
+    if (attackMillis <= 0) {
+      return normalMillis;
+    }
+    return normalMillis <= 0 ? attackMillis : Math.min(normalMillis, attackMillis);
+  }
+
+  /**
    * A reading for the command and {@code /metrics}.
    *
    * @return the state now
