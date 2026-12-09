@@ -29,8 +29,12 @@ import com.btcvelocity.proxy.config.migration.BtcConfigMigrations;
 import com.btcvelocity.proxy.observability.MetricsEndpoint;
 import com.btcvelocity.proxy.security.GeyserListenerAddress;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
+import com.btcvelocity.proxy.security.AttackModeSettings;
+import com.btcvelocity.proxy.security.BackendAddresses;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
+import com.btcvelocity.proxy.security.PluginChannels;
 import com.btcvelocity.proxy.security.TrustedProxies;
 import com.velocitypowered.api.proxy.config.BackendServerConfig;
 import com.velocitypowered.api.proxy.config.ProxyConfig;
@@ -48,6 +52,7 @@ import com.velocitypowered.proxy.config.migration.PingPassthroughMigration;
 import com.velocitypowered.proxy.config.migration.TransferIntegrationMigration;
 import com.velocitypowered.proxy.util.AddressUtil;
 import com.velocitypowered.proxy.util.MotdRenderer;
+import com.velocitypowered.proxy.util.ratelimit.Ratelimiter;
 import com.velocitypowered.proxy.util.ratelimit.Ratelimiters;
 import java.io.IOException;
 import java.io.InputStream;
@@ -534,6 +539,98 @@ public final class VelocityConfiguration implements ProxyConfig {
       }
     }
 
+    final HandshakeHosts.Mode channelMode =
+        HandshakeHosts.Mode.parse(advanced.getPluginChannelFilter());
+    if (channelMode == null) {
+      LOGGER.error("Invalid plugin-channel-filter '{}': use off, observe or enforce",
+          advanced.getPluginChannelFilter());
+      valid = false;
+    } else if (channelMode == HandshakeHosts.Mode.ENFORCE && advanced.getPluginChannelAllowed().isEmpty()) {
+      LOGGER.error("plugin-channel-filter is 'enforce' but plugin-channel-allowed is empty: it "
+          + "would drop every client plugin message.");
+      valid = false;
+    }
+    for (String channel : advanced.getPluginChannelAllowed()) {
+      if (!PluginChannels.isValidEntry(channel)) {
+        LOGGER.error("Invalid plugin-channel-allowed entry '{}': expected namespace:path or "
+            + "namespace:*, a star only as the last character", channel);
+        valid = false;
+      }
+    }
+
+    final HandshakeHosts.Mode backendMode =
+        HandshakeHosts.Mode.parse(advanced.getBackendAddressFilter());
+    if (backendMode == null) {
+      LOGGER.error("Invalid backend-address-filter '{}': use off, observe or enforce",
+          advanced.getBackendAddressFilter());
+      valid = false;
+    } else if (backendMode == HandshakeHosts.Mode.ENFORCE
+        && advanced.getBackendAllowedNetworks().isEmpty()) {
+      // An empty list accepts every address: enforce would look active and filter nothing.
+      LOGGER.error("backend-address-filter is 'enforce' but backend-allowed-networks is empty: it "
+          + "would filter nothing. List your backend networks (for example [\"127.0.0.1/32\"]).");
+      valid = false;
+    } else if (backendMode != HandshakeHosts.Mode.OFF && advanced.getBackendAllowedNetworks().isEmpty()) {
+      LOGGER.warn("backend-allowed-networks is empty: every backend registered at run time (for "
+          + "example by CloudNet) is accepted whatever its address. List your backend networks.");
+    }
+    for (String entry : getBackendAddresses().invalidEntries()) {
+      LOGGER.error("Invalid backend-allowed-networks entry '{}' (expected address or "
+          + "address/prefix, at most /8 for IPv4 and /7 for IPv6)", entry);
+      valid = false;
+    }
+
+    final HandshakeHosts.Mode attackMode = HandshakeHosts.Mode.parse(advanced.getAttackMode());
+    if (attackMode == null) {
+      LOGGER.error("Invalid attack-mode '{}': use off, observe or enforce", advanced.getAttackMode());
+      valid = false;
+    } else if (attackMode != HandshakeHosts.Mode.OFF && advanced.attackDurationSeconds < 1) {
+      LOGGER.error("Invalid attack-duration-seconds {}: expected at least 1",
+          advanced.attackDurationSeconds);
+      valid = false;
+    }
+    if (advanced.attackHandshakeTimeoutMs < 0 || advanced.attackLoginTimeoutMs < 0) {
+      LOGGER.error("Invalid attack-handshake-timeout-ms {} or attack-login-timeout-ms {}: use 0 "
+          + "to keep the usual deadline or milliseconds >= 1", advanced.attackHandshakeTimeoutMs,
+          advanced.attackLoginTimeoutMs);
+      valid = false;
+    }
+    if (advanced.attackConnectionRateLimit < 0) {
+      LOGGER.error("Invalid attack-connection-rate-limit {}: use 0 to keep the usual limit or a "
+          + "count >= 1", advanced.attackConnectionRateLimit);
+      valid = false;
+    }
+    if (attackMode != null && attackMode != HandshakeHosts.Mode.OFF) {
+      if (advanced.attackKnownSourcesMax < 1 || advanced.attackKnownSourcesTtlHours < 1
+          || advanced.attackKnownSourcesSaveSeconds < 1) {
+        LOGGER.error("Invalid attack-known-sources-max {}, attack-known-sources-ttl-hours {} or "
+            + "attack-known-sources-save-seconds {}: each must be at least 1",
+            advanced.attackKnownSourcesMax, advanced.attackKnownSourcesTtlHours,
+            advanced.attackKnownSourcesSaveSeconds);
+        valid = false;
+      }
+      if (advanced.attackKnownSourcesFile.isBlank()) {
+        LOGGER.error("Invalid attack-known-sources-file: expected a file name");
+        valid = false;
+      }
+      if (advanced.attackKnownSourceMinPlaySeconds < 0 || advanced.attackKnownSourceMaxPerAccount < 1) {
+        LOGGER.error("Invalid attack-known-source-min-play-seconds {} or "
+            + "attack-known-source-max-per-account {}: expected at least 0 and at least 1",
+            advanced.attackKnownSourceMinPlaySeconds, advanced.attackKnownSourceMaxPerAccount);
+        valid = false;
+      }
+    }
+    if (advanced.attackTriggerCount < 0 || advanced.attackTriggerCount == 1) {
+      // A count of networks: 1 would let a single client switch the mode on.
+      LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count of "
+          + "distinct networks >= 2", advanced.attackTriggerCount);
+      valid = false;
+    } else if (advanced.attackTriggerCount > 0 && advanced.attackTriggerWindowSeconds < 1) {
+      LOGGER.error("Invalid attack-trigger-window-seconds {}: expected at least 1",
+          advanced.attackTriggerWindowSeconds);
+      valid = false;
+    }
+
     if (advanced.connectionRateLimit < 0) {
       LOGGER.error("Invalid connection-rate-limit {}: use 0 to disable or a count >= 1",
           advanced.connectionRateLimit);
@@ -961,16 +1058,84 @@ public final class VelocityConfiguration implements ProxyConfig {
   }
 
   /**
+   * The plugin channels a client may use. An unreadable mode reads as off ({@link #validate()}
+   * refuses it before it is used).
+   *
+   * @return the policy
+   */
+  public PluginChannels getPluginChannels() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getPluginChannelFilter());
+    return PluginChannels.of(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getPluginChannelAllowed());
+  }
+
+  /**
+   * The networks a backend registered at run time may live in. An unreadable mode reads as off
+   * ({@link #validate()} refuses it before it is used).
+   *
+   * @return the policy
+   */
+  public BackendAddresses getBackendAddresses() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getBackendAddressFilter());
+    return BackendAddresses.of(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getBackendAllowedNetworks());
+  }
+
+  /**
    * The checks made before the handshake, as configured: host list, connection limit, deadline.
    *
    * @param stats the counters to feed, owned by the server so that a reload keeps them
    * @return a new set of checks (the connection counts start from zero)
    */
-  public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats) {
-    return new ConnectionAdmission(getHandshakeHosts(),
-        Ratelimiters.createWindowed(advanced.getConnectionRateLimit(),
-            advanced.getConnectionRateWindowMs(), MAX_RATE_LIMITED_SOURCES),
-        advanced.getConnectionRateExemptNetworks(), advanced.getHandshakeTimeoutMs(), stats);
+  public ConnectionAdmission createConnectionAdmission(final AdmissionStats stats,
+      final AttackMode attackMode) {
+    final Ratelimiter<InetAddress> usual = Ratelimiters.createWindowed(
+        advanced.getConnectionRateLimit(), advanced.getConnectionRateWindowMs(),
+        MAX_RATE_LIMITED_SOURCES);
+    // The same instance when the attack limit is 0: the usual limit stays, its counts included.
+    // The window is clamped: validate() only checks it while the usual limit is on.
+    final Ratelimiter<InetAddress> tightened = advanced.getAttackConnectionRateLimit() <= 0 ? usual
+        : Ratelimiters.createWindowed(advanced.getAttackConnectionRateLimit(),
+            Math.max(1, advanced.getConnectionRateWindowMs()), MAX_RATE_LIMITED_SOURCES);
+    return new ConnectionAdmission(getHandshakeHosts(), getPluginChannels(), getBackendAddresses(),
+        usual, tightened, advanced.getConnectionRateExemptNetworks(),
+        advanced.getHandshakeTimeoutMs(), stats, attackMode);
+  }
+
+  /**
+   * The attack mode keys. An unreadable mode reads as off ({@link #validate()} refuses it before it
+   * is used).
+   *
+   * @return the settings the attack mode is configured with
+   */
+  public AttackModeSettings getAttackModeSettings() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getAttackMode());
+    return new AttackModeSettings(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getAttackTriggerCount(), advanced.getAttackTriggerWindowSeconds() * 1_000L,
+        advanced.getAttackDurationSeconds() * 1_000L, advanced.getAttackHandshakeTimeoutMs(),
+        advanced.getAttackLoginTimeoutMs(), advanced.getAttackConnectionRateLimit(),
+        advanced.isAttackKnownSourcesOnly(), advanced.getAttackKnownSourcesMax(),
+        advanced.getAttackKnownSourcesTtlHours() * 3_600_000L,
+        advanced.getAttackKnownSourceMinPlaySeconds() * 1_000L,
+        advanced.getAttackKnownSourceMaxPerAccount());
+  }
+
+  /**
+   * Where the attack mode saves its known sources.
+   *
+   * @return the file name as written, relative to the proxy's directory unless absolute
+   */
+  public String getAttackKnownSourcesFile() {
+    return advanced.getAttackKnownSourcesFile();
+  }
+
+  /**
+   * How often the known sources are saved, when they changed.
+   *
+   * @return seconds between two saves
+   */
+  public int getAttackKnownSourcesSaveSeconds() {
+    return advanced.getAttackKnownSourcesSaveSeconds();
   }
 
   /**
@@ -2304,6 +2469,76 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private List<String> handshakeAllowedHosts = List.of();
 
+    /** What to do with a client plugin message on a channel outside the allow list. */
+    @Expose
+    private String pluginChannelFilter = "observe";
+
+    @Expose
+    private List<String> pluginChannelAllowed = PluginChannels.DEFAULT_ALLOWED;
+
+    /** What to do with a backend registered at run time outside the allowed networks. */
+    @Expose
+    private String backendAddressFilter = "observe";
+
+    /** Networks (address or CIDR) a backend registered at run time may live in; empty = any. */
+    @Expose
+    private List<String> backendAllowedNetworks = List.of();
+
+    /** Attack mode: off, observe or enforce. */
+    @Expose
+    private String attackMode = "observe";
+
+    /** Distinct networks showing an attack sign within the window that switch the mode on; 0 = never. */
+    @Expose
+    private int attackTriggerCount = 0;
+
+    @Expose
+    private int attackTriggerWindowSeconds = 10;
+
+    /** Seconds the attack mode lasts after its last switch-on. */
+    @Expose
+    private int attackDurationSeconds = 300;
+
+    /** Handshake deadline while the attack mode tightens; 0 = not tightened. */
+    @Expose
+    private int attackHandshakeTimeoutMs = 2000;
+
+    /** Deadline to finish the login while the attack mode tightens; 0 = not tightened. */
+    @Expose
+    private int attackLoginTimeoutMs = 10000;
+
+    /** Connections per source per connection-rate-window-ms while tightened; 0 = the usual limit. */
+    @Expose
+    private int attackConnectionRateLimit = 10;
+
+    /** While the attack mode tightens, only networks with a recent login may connect. */
+    @Expose
+    private boolean attackKnownSourcesOnly = false;
+
+    /** The most network prefixes the known-sources set holds. */
+    @Expose
+    private int attackKnownSourcesMax = 20000;
+
+    /** Hours a network prefix stays known after its last successful login. */
+    @Expose
+    private int attackKnownSourcesTtlHours = 168;
+
+    /** Where the set is saved, so that a restart during an attack does not lock everyone out. */
+    @Expose
+    private String attackKnownSourcesFile = "known-sources.txt";
+
+    /** Seconds between two saves of the set (only when it changed). */
+    @Expose
+    private int attackKnownSourcesSaveSeconds = 300;
+
+    /** Seconds a player must stay connected after the login before its network is recorded. */
+    @Expose
+    private int attackKnownSourceMinPlaySeconds = 300;
+
+    /** The most networks one account may have recorded within the time to live. */
+    @Expose
+    private int attackKnownSourceMaxPerAccount = 3;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2462,6 +2697,30 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.geyserListener = geyser == null ? "" : String.valueOf(geyser).trim();
         this.handshakeHostFilter = String.valueOf(config.getOrElse("handshake-host-filter", "off"));
         this.handshakeAllowedHosts = entriesOf(config.get("handshake-allowed-hosts"), List.of());
+        this.pluginChannelFilter = String.valueOf(config.getOrElse("plugin-channel-filter", "observe"));
+        this.pluginChannelAllowed = entriesOf(config.get("plugin-channel-allowed"),
+            PluginChannels.DEFAULT_ALLOWED);
+        this.backendAddressFilter =
+            String.valueOf(config.getOrElse("backend-address-filter", "observe"));
+        this.backendAllowedNetworks = entriesOf(config.get("backend-allowed-networks"), List.of());
+        this.attackMode = String.valueOf(config.getOrElse("attack-mode", "observe"));
+        this.attackTriggerCount = config.getIntOrElse("attack-trigger-count", 0);
+        this.attackTriggerWindowSeconds = config.getIntOrElse("attack-trigger-window-seconds", 10);
+        this.attackDurationSeconds = config.getIntOrElse("attack-duration-seconds", 300);
+        this.attackHandshakeTimeoutMs = config.getIntOrElse("attack-handshake-timeout-ms", 2000);
+        this.attackLoginTimeoutMs = config.getIntOrElse("attack-login-timeout-ms", 10000);
+        this.attackConnectionRateLimit = config.getIntOrElse("attack-connection-rate-limit", 10);
+        this.attackKnownSourcesOnly = config.getOrElse("attack-known-sources-only", false);
+        this.attackKnownSourcesMax = config.getIntOrElse("attack-known-sources-max", 20000);
+        this.attackKnownSourcesTtlHours = config.getIntOrElse("attack-known-sources-ttl-hours", 168);
+        this.attackKnownSourcesFile =
+            String.valueOf(config.getOrElse("attack-known-sources-file", "known-sources.txt"));
+        this.attackKnownSourcesSaveSeconds =
+            config.getIntOrElse("attack-known-sources-save-seconds", 300);
+        this.attackKnownSourceMinPlaySeconds =
+            config.getIntOrElse("attack-known-source-min-play-seconds", 300);
+        this.attackKnownSourceMaxPerAccount =
+            config.getIntOrElse("attack-known-source-max-per-account", 3);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2549,6 +2808,78 @@ public final class VelocityConfiguration implements ProxyConfig {
 
     public List<String> getHandshakeAllowedHosts() {
       return handshakeAllowedHosts;
+    }
+
+    public String getPluginChannelFilter() {
+      return pluginChannelFilter;
+    }
+
+    public List<String> getPluginChannelAllowed() {
+      return pluginChannelAllowed;
+    }
+
+    public String getBackendAddressFilter() {
+      return backendAddressFilter;
+    }
+
+    public List<String> getBackendAllowedNetworks() {
+      return backendAllowedNetworks;
+    }
+
+    public String getAttackMode() {
+      return attackMode;
+    }
+
+    public int getAttackTriggerCount() {
+      return attackTriggerCount;
+    }
+
+    public int getAttackTriggerWindowSeconds() {
+      return attackTriggerWindowSeconds;
+    }
+
+    public int getAttackDurationSeconds() {
+      return attackDurationSeconds;
+    }
+
+    public int getAttackHandshakeTimeoutMs() {
+      return attackHandshakeTimeoutMs;
+    }
+
+    public int getAttackLoginTimeoutMs() {
+      return attackLoginTimeoutMs;
+    }
+
+    public int getAttackConnectionRateLimit() {
+      return attackConnectionRateLimit;
+    }
+
+    public boolean isAttackKnownSourcesOnly() {
+      return attackKnownSourcesOnly;
+    }
+
+    public int getAttackKnownSourcesMax() {
+      return attackKnownSourcesMax;
+    }
+
+    public int getAttackKnownSourcesTtlHours() {
+      return attackKnownSourcesTtlHours;
+    }
+
+    public String getAttackKnownSourcesFile() {
+      return attackKnownSourcesFile;
+    }
+
+    public int getAttackKnownSourcesSaveSeconds() {
+      return attackKnownSourcesSaveSeconds;
+    }
+
+    public int getAttackKnownSourceMinPlaySeconds() {
+      return attackKnownSourceMinPlaySeconds;
+    }
+
+    public int getAttackKnownSourceMaxPerAccount() {
+      return attackKnownSourceMaxPerAccount;
     }
 
     public int getConnectionRateLimit() {
@@ -2657,6 +2988,16 @@ public final class VelocityConfiguration implements ProxyConfig {
           + ", readTimeout=" + readTimeout
           + ", proxyProtocol=" + proxyProtocol
           + ", handshakeHostFilter=" + handshakeHostFilter
+          + ", attackMode=" + attackMode
+          + ", attackTriggerCount=" + attackTriggerCount
+          + ", attackTriggerWindowSeconds=" + attackTriggerWindowSeconds
+          + ", attackDurationSeconds=" + attackDurationSeconds
+          + ", attackHandshakeTimeoutMs=" + attackHandshakeTimeoutMs
+          + ", attackLoginTimeoutMs=" + attackLoginTimeoutMs
+          + ", attackConnectionRateLimit=" + attackConnectionRateLimit
+          + ", attackKnownSourcesOnly=" + attackKnownSourcesOnly
+          + ", attackKnownSourcesMax=" + attackKnownSourcesMax
+          + ", attackKnownSourcesTtlHours=" + attackKnownSourcesTtlHours
           + ", connectionRateLimit=" + connectionRateLimit
           + ", connectionRateWindowMs=" + connectionRateWindowMs
           + ", handshakeTimeoutMs=" + handshakeTimeoutMs

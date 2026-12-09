@@ -17,9 +17,12 @@
 
 package com.btcvelocity.proxy.security;
 
+import java.net.InetAddress;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BiConsumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What the pre-handshake admission checks did since the proxy started, for {@code /metrics}.
@@ -40,10 +43,25 @@ public final class AdmissionStats {
     /** A login refused because this proxy is draining (arrivee-limbo-et-reveil 1.6). */
     DRAINING,
     /** A connection closed because the client sent more packets or bytes than [packet-limiter] allows. */
-    PACKET_LIMIT
+    PACKET_LIMIT,
+    /** A client plugin message on a channel outside the allow list, seen in observe mode. */
+    CHANNEL_OBSERVED,
+    /** A client plugin message on a channel outside the allow list, dropped in enforce mode. */
+    CHANNEL_REFUSED,
+    /** A backend registered at run time outside the allowed networks, seen in observe mode. */
+    BACKEND_OBSERVED,
+    /** A backend registered at run time outside the allowed networks, registration refused. */
+    BACKEND_REFUSED,
+    /** The attack mode switched from normal to on, by itself or by command (not its renewals). */
+    ATTACK_MODE_STARTED,
+    /** A connection from a network with no recent login during the attack mode, observe mode. */
+    SOURCE_OBSERVED,
+    /** A connection from a network with no recent login during the attack mode, closed. */
+    SOURCE_REFUSED
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);
+  private volatile BiConsumer<Result, @Nullable InetAddress> listener = (result, source) -> { };
 
   /** Creates zeroed counters. */
   public AdmissionStats() {
@@ -53,12 +71,33 @@ public final class AdmissionStats {
   }
 
   /**
-   * Counts one outcome.
+   * Counts one outcome whose source is unknown or does not matter.
    *
    * @param result what happened
    */
   public void record(final Result result) {
+    record(result, null);
+  }
+
+  /**
+   * Counts one outcome.
+   *
+   * @param result what happened
+   * @param source the client address behind it (after PROXY protocol resolution), or {@code null}
+   */
+  public void record(final Result result, final @Nullable InetAddress source) {
     counters.get(result).increment();
+    listener.accept(result, source);
+  }
+
+  /**
+   * Tells {@code listener} about every outcome counted from now on, on the thread that counted it:
+   * it must not block. There is one listener (the attack mode), a second call replaces it.
+   *
+   * @param listener what to call after each {@link #record}, with the source if there was one
+   */
+  public void onRecord(final BiConsumer<Result, @Nullable InetAddress> listener) {
+    this.listener = listener;
   }
 
   /**

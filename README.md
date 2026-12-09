@@ -188,6 +188,7 @@ jdbc-url = "jdbc:postgresql://127.0.0.1:5432/btcvelocity?ssl=false&application_n
 | `/transfer` | `velocity.command.transfer` | Move players between proxies |
 | `/velocity uptime` | `velocity.command.uptime` | View proxy statistics |
 | `/velocity drain [start\|cancel\|status]` | `velocity.command.drain` | Empty this proxy before a restart, without kicking anyone |
+| `/velocity attackmode [on\|off\|status]` | `velocity.command.attackmode` | Switch the attack mode (tighter connection checks, `attack-*` keys) on or off by hand; it also switches on by itself and returns to normal |
 
 ### Draining a proxy
 

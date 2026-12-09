@@ -26,20 +26,93 @@ import javax.crypto.SecretKey;
 public interface VelocityCipherFactory {
 
   /**
-   * Creates a {@link VelocityCipher} configured for encryption using the given key.
-   *
-   * @param key the secret key used for encryption
-   * @return a new {@link VelocityCipher} instance for encryption
-   * @throws GeneralSecurityException if the cipher cannot be initialized
+   * The length of the AES-CFB8 initialization vector, in bytes.
    */
-  VelocityCipher forEncryption(SecretKey key) throws GeneralSecurityException;
+  int IV_LENGTH = 16;
 
   /**
-   * Creates a {@link VelocityCipher} configured for decryption using the given key.
+   * Creates an encrypting cipher.
    *
-   * @param key the secret key used for decryption
-   * @return a new {@link VelocityCipher} instance for decryption
-   * @throws GeneralSecurityException if the cipher cannot be initialized
+   * @param key the AES key
+   * @param iv the {@value #IV_LENGTH}-byte IV
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
    */
-  VelocityCipher forDecryption(SecretKey key) throws GeneralSecurityException;
+  VelocityCipher forEncryption(SecretKey key, byte[] iv) throws GeneralSecurityException;
+
+  /**
+   * Creates an encrypting cipher that insecurely uses the key as the IV.
+   *
+   * @param key the AES key
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
+   * @deprecated This silently uses the insecure key-as-IV mode. For Minecraft 26.4 and newer, use
+   *     {@link #forEncryption(SecretKey, byte[])} with the IV from the key exchange. If you need
+   *     the key-as-IV mode for Minecraft 26.3 and older, replace this with
+   *     {@link #forEncryptionInsecure(SecretKey)}, which behaves identically.
+   */
+  @Deprecated
+  default VelocityCipher forEncryption(SecretKey key) throws GeneralSecurityException {
+    return forEncryptionInsecure(key);
+  }
+
+  /**
+   * Creates a decrypting cipher.
+   *
+   * @param key the AES key
+   * @param iv the {@value #IV_LENGTH}-byte IV
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
+   */
+  VelocityCipher forDecryption(SecretKey key, byte[] iv) throws GeneralSecurityException;
+
+  /**
+   * Creates a decrypting cipher that insecurely uses the key as the IV.
+   *
+   * @param key the AES key
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
+   * @deprecated This silently uses the insecure key-as-IV mode. For Minecraft 26.4 and newer, use
+   *     {@link #forDecryption(SecretKey, byte[])} with the IV from the key exchange. If you need
+   *     the key-as-IV mode for Minecraft 26.3 and older, replace this with
+   *     {@link #forDecryptionInsecure(SecretKey)}, which behaves identically.
+   */
+  @Deprecated
+  default VelocityCipher forDecryption(SecretKey key) throws GeneralSecurityException {
+    return forDecryptionInsecure(key);
+  }
+
+  /**
+   * Creates an encrypting cipher that uses the key as the IV.
+   *
+   * <p><strong>This is insecure.</strong> Reusing the key as the IV defeats the purpose of an IV,
+   * and because the protocol uses the same key in both directions, both streams start out in the
+   * same cipher state. It exists only because Minecraft 26.3 and older require it. Minecraft 26.4
+   * and newer derive a separate key and IV for each direction: use
+   * {@link #forEncryption(SecretKey, byte[])} for those, and for anything else.
+   *
+   * @param key the AES key
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
+   */
+  default VelocityCipher forEncryptionInsecure(SecretKey key) throws GeneralSecurityException {
+    return forEncryption(key, key.getEncoded());
+  }
+
+  /**
+   * Creates a decrypting cipher that uses the key as the IV.
+   *
+   * <p><strong>This is insecure.</strong> Reusing the key as the IV defeats the purpose of an IV,
+   * and because the protocol uses the same key in both directions, both streams start out in the
+   * same cipher state. It exists only because Minecraft 26.3 and older require it. Minecraft 26.4
+   * and newer derive a separate key and IV for each direction: use
+   * {@link #forDecryption(SecretKey, byte[])} for those, and for anything else.
+   *
+   * @param key the AES key
+   * @return the cipher
+   * @throws GeneralSecurityException if the cipher can't be initialized
+   */
+  default VelocityCipher forDecryptionInsecure(SecretKey key) throws GeneralSecurityException {
+    return forDecryption(key, key.getEncoded());
+  }
 }

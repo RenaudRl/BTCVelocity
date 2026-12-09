@@ -181,7 +181,9 @@ public class HandshakeSessionHandler implements MinecraftSessionHandler {
   private boolean hostRefused(final String serverAddress) {
     // Geyser sends the address from its own config, not a public name: that listener is not judged.
     final boolean geyser = connection.getListenerName().filter(ListenerOrigin.GEYSER::equals).isPresent();
-    return server.getConnectionAdmission().checkHost(serverAddress, geyser)
+    final InetAddress source = connection.getRemoteAddress() instanceof InetSocketAddress socket
+        ? socket.getAddress() : null;
+    return server.getConnectionAdmission().checkHost(serverAddress, geyser, source)
         == HandshakeHosts.Verdict.REFUSE;
   }
 
@@ -236,14 +238,15 @@ public class HandshakeSessionHandler implements MinecraftSessionHandler {
   }
 
   private void scheduleLoginTimeout(InitialInboundConnection ic) {
-    if (LOGIN_TIMEOUT_MILLIS <= 0) {
+    final long loginTimeoutMillis = server.getConnectionAdmission().loginTimeoutMillis(LOGIN_TIMEOUT_MILLIS);
+    if (loginTimeoutMillis <= 0) {
       return;
     }
     final ScheduledFuture<?> timeout = connection.eventLoop().schedule(() -> {
       if (!connection.isClosed() && connection.getState() == StateRegistry.LOGIN) {
         ic.disconnectQuietly(Component.translatable("multiplayer.disconnect.slow_login"));
       }
-    }, LOGIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    }, loginTimeoutMillis, TimeUnit.MILLISECONDS);
     connection.getChannel().closeFuture().addListener(future -> timeout.cancel(false));
   }
 

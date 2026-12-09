@@ -17,6 +17,7 @@
 
 package com.btcvelocity.cloudnet.registry;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -109,6 +110,29 @@ class CloudNetServiceListenerTest {
     this.accept(snapshot(ServiceLifeCycle.RUNNING, true, true, 4100));
 
     assertEquals(List.of("register:Lobby-1"), this.calls);
+  }
+
+  @Test
+  void aRegistrationTheProxyRefusesDoesNotEscapeTheListener() {
+    var refusing = new ServiceRegistry(new ServiceRegistry.Registrar() {
+      @Override
+      public void register(String name, InetSocketAddress address) {
+        throw new IllegalArgumentException("outside backend-allowed-networks");
+      }
+
+      @Override
+      public void unregister(String name) {
+      }
+    });
+    var refusingListener = new CloudNetServiceListener(
+        NOPLogger.NOP_LOGGER, mock(ProxyServer.class), refusing);
+    var view = new ServiceView(SERVICE, "Lobby-1", new InetSocketAddress("203.0.113.9", 30500), true);
+
+    // CloudNet delivers an update every few seconds: the refusal must not reach its event thread
+    assertDoesNotThrow(() -> refusingListener.accept(view));
+    assertDoesNotThrow(() -> refusingListener.accept(view));
+
+    assertEquals(List.of(), List.copyOf(refusing.registeredNames()));
   }
 
   @Test

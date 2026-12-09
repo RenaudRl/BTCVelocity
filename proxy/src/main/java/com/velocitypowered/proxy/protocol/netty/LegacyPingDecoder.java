@@ -35,6 +35,7 @@ import java.util.List;
 public class LegacyPingDecoder extends ByteToMessageDecoder {
 
   private static final String MC_1_6_CHANNEL = "MC|PingHost";
+  private static final int MC_1_6_PLUGIN_MESSAGE_ID = 0xFA;
 
   @Override
   protected void decode(final ChannelHandlerContext ctx, final ByteBuf in, final List<Object> out) throws Exception {
@@ -59,6 +60,14 @@ public class LegacyPingDecoder extends ByteToMessageDecoder {
       short next = in.readUnsignedByte();
       if (next == 1 && !in.isReadable()) {
         out.add(new LegacyPingPacket(LegacyMinecraftPingVersion.MINECRAFT_1_4));
+        return;
+      }
+
+      // A 1.6 ping is FE 01 FA; anything else is a modern frame whose VarInt length starts
+      // with 0xFE (254, 382, ...), e.g. a Floodgate handshake (upstream PR #1908).
+      if (next != 1 || in.getUnsignedByte(in.readerIndex()) != MC_1_6_PLUGIN_MESSAGE_ID) {
+        in.readerIndex(originalReaderIndex);
+        ctx.pipeline().remove(this);
         return;
       }
 

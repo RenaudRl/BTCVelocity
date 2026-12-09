@@ -21,6 +21,7 @@ import static com.velocitypowered.proxy.protocol.util.PluginMessageUtil.construc
 
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.btcvelocity.api.event.player.TabCompleteRequestEvent;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.CookieReceiveEvent;
 import com.velocitypowered.api.event.player.PlayerClientBrandEvent;
@@ -36,7 +37,6 @@ import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
 import com.velocitypowered.proxy.connection.backend.BackendConnectionPhases;
 import com.velocitypowered.proxy.connection.backend.BungeeCordMessageResponder;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
-import com.velocitypowered.proxy.connection.forge.legacy.LegacyForgeConstants;
 import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
 import com.velocitypowered.proxy.protocol.MinecraftPacket;
 import com.velocitypowered.proxy.protocol.StateRegistry;
@@ -372,13 +372,11 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       ClientChannelUpdates.handleLenient(server, player, packet);
     }
 
-    // Handling an edge case, when a packet with FML client handshake (state COMPLETE)
-    // arrives after JoinGame packet from destination server
-    VelocityServerConnection serverConn =
-        (player.getConnectedServer() == null
-            && packet.getChannel().equals(
-            LegacyForgeConstants.FORGE_LEGACY_HANDSHAKE_CHANNEL))
-            ? player.getConnectionInFlight() : player.getConnectedServer();
+    // While no server is connected yet (join/transfer in flight), route to the in-flight
+    // connection instead of dropping the message (upstream #1907; Floodgate skin, Geyser#6288).
+    final VelocityServerConnection connected = player.getConnectedServer();
+    final VelocityServerConnection serverConn =
+        connected != null ? connected : player.getConnectionInFlight();
 
     MinecraftConnection backendConn = serverConn != null ? serverConn.getConnection() : null;
     if (serverConn != null && backendConn != null) {
@@ -409,6 +407,11 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
         if (!player.getPhase().handle(player, packet, serverConn)) {
           ChannelIdentifier id = server.getChannelRegistrar().getFromId(packet.getChannel());
           if (id == null) {
+            if (server.getConnectionAdmission().checkChannel(packet.getChannel())
+                == HandshakeHosts.Verdict.REFUSE) {
+              // plugin-channel-filter = enforce: dropped here, never relayed to the backend.
+              return true;
+            }
             // We don't have any plugins listening on this channel, process the packet now.
             if (!player.getPhase().consideredComplete() || !serverConn.getPhase().consideredComplete()) {
               // The client is trying to send messages too early. This is primarily caused by mods,

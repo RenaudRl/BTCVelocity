@@ -47,6 +47,8 @@ import io.netty.channel.ChannelInitializer;
 import io.netty.handler.codec.haproxy.HAProxyMessageDecoder;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.util.concurrent.ScheduledFuture;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -109,7 +111,12 @@ public class ServerChannelInitializer extends ChannelInitializer<Channel> {
     }
     final ScheduledFuture<?> deadline = ch.eventLoop().schedule(() -> {
       if (ch.isActive() && !handshakeReceived.getAsBoolean()) {
-        admission.recordHandshakeTimeout();
+        // The connection knows the address after the PROXY header; the channel only the direct peer.
+        final MinecraftConnection connection = ch.pipeline().get(MinecraftConnection.class);
+        final SocketAddress remote =
+            connection != null ? connection.getRemoteAddress() : ch.remoteAddress();
+        admission.recordHandshakeTimeout(
+            remote instanceof InetSocketAddress socket ? socket.getAddress() : null);
         ch.close();
       }
     }, timeout, TimeUnit.MILLISECONDS);
