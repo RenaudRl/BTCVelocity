@@ -45,7 +45,15 @@ public final class ConnectionAdmission {
   private static final int MAX_LOGGED_HOSTS = 50;
   private static final int MAX_LOGGED_HOST_LENGTH = 64;
 
-  /** IPv6 bits that identify one subscriber: a /64 is what an ISP hands out to a single line. */
+  /**
+   * IPv6 bits that identify one subscriber: a /64 is what an ISP hands out to a single line.
+   *
+   * <p>Deliberately finer than the /48 of {@link KnownSources}: a /48 is a whole site, and a mobile
+   * carrier or a hosting provider puts thousands of unrelated players in one, so a /48 budget would
+   * lock them out together. The gap lets one client of a known /48 rotate its /64 to dodge this
+   * limit; that is only reachable over IPv6, which the proxy does not listen on in production
+   * (IPv4 bind). Revisit with a second limit at the /48 if the proxy ever listens on IPv6.
+   */
   private static final int IPV6_LIMIT_PREFIX_BYTES = 8;
 
   private final HandshakeHosts hosts;
