@@ -19,6 +19,7 @@ package com.velocitypowered.natives.compression;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.condition.OS.LINUX;
@@ -28,6 +29,7 @@ import com.velocitypowered.natives.util.Natives;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import java.time.Duration;
 import java.util.Random;
 import java.util.function.Supplier;
 import java.util.zip.DataFormatException;
@@ -78,6 +80,25 @@ class VelocityCompressorTest {
     VelocityCompressor compressor = JavaVelocityCompressor.FACTORY
         .create(Deflater.DEFAULT_COMPRESSION);
     check(compressor, () -> Unpooled.buffer(TEST_DATA.length + 32));
+  }
+
+  @Test
+  void javaDeflateRecoversAfterFailedCall() throws DataFormatException {
+    VelocityCompressor compressor = JavaVelocityCompressor.FACTORY
+        .create(Deflater.DEFAULT_COMPRESSION);
+    ByteBuf source = Unpooled.buffer().writeBytes(TEST_DATA);
+    ByteBuf tooSmall = Unpooled.buffer(16, 16);
+    try {
+      assertThrows(IndexOutOfBoundsException.class, () -> compressor.deflate(source, tooSmall));
+    } finally {
+      source.release();
+      tooSmall.release();
+    }
+
+    // A failed call must not leave the deflater dirty for the next packet on the connection. A
+    // dirty deflater never finishes (the deflate loop spins), hence the preemptive timeout.
+    assertTimeoutPreemptively(Duration.ofSeconds(10),
+        () -> check(compressor, () -> Unpooled.buffer(TEST_DATA.length + 32)));
   }
 
   private static final int BOMB_ACTUAL_SIZE = 1 << 20;
