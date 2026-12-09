@@ -17,6 +17,7 @@
 
 package com.velocitypowered.proxy.connection.client;
 
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.CookieReceiveEvent;
 import com.velocitypowered.api.event.player.PlayerClientBrandEvent;
@@ -164,6 +165,11 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
       ChannelIdentifier id = this.server.getChannelRegistrar().getFromId(packet.getChannel());
 
       if (id == null) {
+        if (server.getConnectionAdmission().checkChannel(packet.getChannel())
+            == HandshakeHosts.Verdict.REFUSE) {
+          // plugin-channel-filter = enforce: dropped here, never relayed to the backend.
+          return true;
+        }
         serverConn.ensureConnected().write(packet.retain());
         return true;
       }

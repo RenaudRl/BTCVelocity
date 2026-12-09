@@ -21,6 +21,7 @@ import static com.velocitypowered.proxy.protocol.util.PluginMessageUtil.construc
 
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.btcvelocity.api.event.player.TabCompleteRequestEvent;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.CookieReceiveEvent;
 import com.velocitypowered.api.event.player.PlayerClientBrandEvent;
@@ -406,6 +407,11 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
         if (!player.getPhase().handle(player, packet, serverConn)) {
           ChannelIdentifier id = server.getChannelRegistrar().getFromId(packet.getChannel());
           if (id == null) {
+            if (server.getConnectionAdmission().checkChannel(packet.getChannel())
+                == HandshakeHosts.Verdict.REFUSE) {
+              // plugin-channel-filter = enforce: dropped here, never relayed to the backend.
+              return true;
+            }
             // We don't have any plugins listening on this channel, process the packet now.
             if (!player.getPhase().consideredComplete() || !serverConn.getPhase().consideredComplete()) {
               // The client is trying to send messages too early. This is primarily caused by mods,

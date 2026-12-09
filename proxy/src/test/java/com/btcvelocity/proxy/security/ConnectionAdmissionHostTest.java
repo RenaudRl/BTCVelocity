@@ -19,10 +19,13 @@ package com.btcvelocity.proxy.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.net.InetAddress;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ConnectionAdmissionHostTest {
+
+  private static final InetAddress CLIENT = InetAddress.ofLiteral("198.51.100.7");
 
   private static ConnectionAdmission admission(final HandshakeHosts.Mode mode,
       final AdmissionStats stats) {
@@ -35,9 +38,9 @@ class ConnectionAdmissionHostTest {
     final AdmissionStats stats = new AdmissionStats();
     final ConnectionAdmission admission = admission(HandshakeHosts.Mode.OBSERVE, stats);
 
-    assertEquals(HandshakeHosts.Verdict.OBSERVED, admission.checkHost("203.0.113.9", false));
-    assertEquals(HandshakeHosts.Verdict.OBSERVED, admission.checkHost("203.0.113.9", false));
-    assertEquals(HandshakeHosts.Verdict.ADMIT, admission.checkHost("play.borntocraft.net", false));
+    assertEquals(HandshakeHosts.Verdict.OBSERVED, admission.checkHost("203.0.113.9", false, CLIENT));
+    assertEquals(HandshakeHosts.Verdict.OBSERVED, admission.checkHost("203.0.113.9", false, CLIENT));
+    assertEquals(HandshakeHosts.Verdict.ADMIT, admission.checkHost("play.borntocraft.net", false, CLIENT));
 
     assertEquals(2, stats.count(AdmissionStats.Result.HOST_OBSERVED));
     assertEquals(0, stats.count(AdmissionStats.Result.HOST_REFUSED));
@@ -48,8 +51,8 @@ class ConnectionAdmissionHostTest {
     final AdmissionStats stats = new AdmissionStats();
     final ConnectionAdmission admission = admission(HandshakeHosts.Mode.ENFORCE, stats);
 
-    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkHost("203.0.113.9", false));
-    assertEquals(HandshakeHosts.Verdict.ADMIT, admission.checkHost("play.borntocraft.net", false));
+    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkHost("203.0.113.9", false, CLIENT));
+    assertEquals(HandshakeHosts.Verdict.ADMIT, admission.checkHost("play.borntocraft.net", false, CLIENT));
 
     assertEquals(1, stats.count(AdmissionStats.Result.HOST_REFUSED));
     assertEquals(0, stats.count(AdmissionStats.Result.HOST_OBSERVED));
@@ -60,7 +63,7 @@ class ConnectionAdmissionHostTest {
     final AdmissionStats stats = new AdmissionStats();
 
     assertEquals(HandshakeHosts.Verdict.ADMIT,
-        admission(HandshakeHosts.Mode.OFF, stats).checkHost("203.0.113.9", false));
+        admission(HandshakeHosts.Mode.OFF, stats).checkHost("203.0.113.9", false, CLIENT));
 
     assertEquals(0, stats.count(AdmissionStats.Result.HOST_OBSERVED));
     assertEquals(0, stats.count(AdmissionStats.Result.HOST_REFUSED));
@@ -71,7 +74,7 @@ class ConnectionAdmissionHostTest {
     final AdmissionStats stats = new AdmissionStats();
 
     assertEquals(HandshakeHosts.Verdict.ADMIT,
-        admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("127.0.0.1", true));
+        admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("127.0.0.1", true, CLIENT));
 
     assertEquals(0, stats.count(AdmissionStats.Result.HOST_REFUSED));
   }
@@ -79,8 +82,8 @@ class ConnectionAdmissionHostTest {
   @Test
   void countersSurviveANewConfigurationThatSharesTheStats() {
     final AdmissionStats stats = new AdmissionStats();
-    admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("203.0.113.9", false);
-    admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("203.0.113.9", false);
+    admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("203.0.113.9", false, CLIENT);
+    admission(HandshakeHosts.Mode.ENFORCE, stats).checkHost("203.0.113.9", false, CLIENT);
 
     assertEquals(2, stats.count(AdmissionStats.Result.HOST_REFUSED));
   }

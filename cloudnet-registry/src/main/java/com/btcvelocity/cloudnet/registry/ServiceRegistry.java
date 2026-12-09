@@ -58,6 +58,7 @@ public final class ServiceRegistry {
    * Applies the latest known state of a service.
    *
    * @return {@code true} if the proxy server list changed
+   * @throws IllegalArgumentException if the proxy refused to register the service
    */
   public boolean apply(ServiceView view) {
     if (view.eligible()) {
@@ -65,7 +66,14 @@ public final class ServiceRegistry {
       if (previous != null) {
         return false;
       }
-      this.registrar.register(view.name(), view.address());
+      try {
+        this.registrar.register(view.name(), view.address());
+      } catch (IllegalArgumentException refused) {
+        // The proxy said no (address outside backend-allowed-networks, name taken): leave no trace,
+        // the next update of the service asks again.
+        this.registered.remove(view.uniqueId(), view.name());
+        throw refused;
+      }
       return true;
     }
 

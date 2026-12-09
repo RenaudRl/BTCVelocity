@@ -18,6 +18,7 @@
 package com.btcvelocity.proxy.config.migration;
 
 import com.btcvelocity.proxy.bridge.BackendCircuitBreaker;
+import com.btcvelocity.proxy.security.PluginChannels;
 import com.velocitypowered.proxy.config.migration.ConfigurationMigration;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -242,6 +243,49 @@ public class BtcConfigMigrations {
             List.of()
         ),
         migration(
+            "What to do with a plugin message a client sends on a channel that is not in plugin-channel-allowed\n"
+                + " and that no proxy plugin registered (those go through PluginMessageEvent); it is otherwise\n"
+                + " relayed untouched to the backend.\n"
+                + " \"off\" checks nothing. \"observe\" (default) relays everything, counts the unlisted channels\n"
+                + " (btc_proxy_admission_total, result channel_observed) and logs each new one once: run it first,\n"
+                + " read the list, then switch to \"enforce\", which drops the message (the connection stays\n"
+                + " open) and counts it (channel_refused). Enforce is refused at startup if plugin-channel-allowed\n"
+                + " is empty. Applies to the configuration and the play phase. Keep \"minecraft:*\" in the list: the\n"
+                + " configuration phase relays minecraft:register through the same check.",
+            "advanced.plugin-channel-filter",
+            "observe"
+        ),
+        legacyDefaultMigration(
+            "Channels a client may use: \"namespace:path\", or \"namespace:*\" for a whole namespace (a star only\n"
+                + " as the last character). Default: vanilla, Floodgate and Geyser. No \"btc:*\": the btc: channels\n"
+                + " only flow between the backends and the proxy, a client must not write on them. Add what your\n"
+                + " clients' mods send (for example \"worldedit:cui\") once observe has shown it.",
+            "advanced.plugin-channel-allowed",
+            PluginChannels.DEFAULT_ALLOWED,
+            // A file that still holds the former default exactly is moved to the new one.
+            PluginChannels.FORMER_DEFAULT_ALLOWED
+        ),
+        migration(
+            "What to do with a backend that a plugin registers at run time (ProxyServer#registerServer, which is\n"
+                + " what btc-cloudnet-registry does with the services CloudNet publishes) when its address is outside\n"
+                + " backend-allowed-networks. The servers of this file are never judged.\n"
+                + " \"off\" checks nothing. \"observe\" (default) registers everything, counts the outside addresses\n"
+                + " (btc_proxy_admission_total, result backend_observed) and logs each backend once. \"enforce\"\n"
+                + " refuses the registration (the plugin gets an IllegalArgumentException) and counts it\n"
+                + " (backend_refused). The address must be a literal: a host name is never looked up and counts as\n"
+                + " outside. Enforce is refused at startup if backend-allowed-networks is empty. Only registrations\n"
+                + " made after a (re)load are judged.",
+            "advanced.backend-address-filter",
+            "observe"
+        ),
+        migration(
+            "Networks the backends may live in (address or CIDR, never a host name; at most /8 for IPv4), for\n"
+                + " example [\"10.20.0.0/16\"]. EMPTY (default) accepts every address, as the proxy did before this\n"
+                + " key existed: a warning at startup says so in \"observe\", and \"enforce\" is refused at startup.",
+            "advanced.backend-allowed-networks",
+            List.of()
+        ),
+        migration(
             "New connections a single source may open per connection-rate-window-ms, status pings included,\n"
                 + " counted before the handshake is read (login-ratelimit only sees logins). The source is the\n"
                 + " client address after the PROXY protocol; an IPv6 address counts as its /64. Over the limit the\n"
@@ -270,6 +314,106 @@ public class BtcConfigMigrations {
                 + " 0 (default) means no deadline.",
             "advanced.handshake-timeout-ms",
             0
+        ),
+        migration(
+            "Attack mode: a switch that the connection checks read to tighten themselves while an attack\n"
+                + " lasts, and that returns to normal on its own. It switches on when the signs the proxy already\n"
+                + " counts (btc_proxy_admission_total: rate_limited, handshake_timeout, host_refused) come from\n"
+                + " attack-trigger-count DISTINCT networks (/24 IPv4, /48 IPv6) within attack-trigger-window-seconds,\n"
+                + " or on /velocity attackmode on. One client, however loud, never switches it.\n"
+                + " \"off\" never switches; the command is refused. \"observe\" (default) switches, logs it and counts\n"
+                + " it (result attack_mode_started, gauge btc_proxy_attack_mode) and tightens NOTHING: run it\n"
+                + " first to calibrate the threshold. \"enforce\" switches and tightens.\n"
+                + " Those signs only exist while their own filter or limit is on (connection-rate-limit,\n"
+                + " handshake-timeout-ms, handshake-host-filter in \"enforce\"). A refused plugin channel is not\n"
+                + " one: it comes from a player who is already logged in.",
+            "advanced.attack-mode",
+            "observe"
+        ),
+        migration(
+            "Distinct networks (/24 IPv4, /48 IPv6) that must show a sign within attack-trigger-window-seconds\n"
+                + " to switch the attack mode on. 0 (default) = never by itself: only the command switches it on.\n"
+                + " At least 2 otherwise (1 would let a single client do it); start high, for example 20.",
+            "advanced.attack-trigger-count",
+            0
+        ),
+        migration(
+            "Window those signs are counted in, in seconds (fixed windows, not sliding).",
+            "advanced.attack-trigger-window-seconds",
+            10
+        ),
+        migration(
+            "Seconds the attack mode lasts after its last switch-on, then it returns to normal by itself.\n"
+                + " A wave that goes on renews it: the return needs a calm of that length.",
+            "advanced.attack-duration-seconds",
+            300
+        ),
+        migration(
+            "Handshake deadline, in milliseconds, while the attack mode enforces. Only ever tighter than\n"
+                + " handshake-timeout-ms (a looser value is ignored); 0 = not tightened.",
+            "advanced.attack-handshake-timeout-ms",
+            2000
+        ),
+        migration(
+            "Deadline to finish the login once the handshake is in, in milliseconds, while the attack mode\n"
+                + " enforces. Only ever tighter than the usual 30 s; 0 = not tightened.",
+            "advanced.attack-login-timeout-ms",
+            10000
+        ),
+        migration(
+            "Connections a single source may open per connection-rate-window-ms while the attack mode\n"
+                + " enforces, status pings included, even when connection-rate-limit is 0. CAUTION: behind one NAT, or\n"
+                + " a load balancer WITHOUT the PROXY protocol, all players are ONE source and this locks them out for\n"
+                + " the length of the attack. 0 keeps the usual limit as it is.",
+            "advanced.attack-connection-rate-limit",
+            10
+        ),
+        migration(
+            "While the attack mode enforces, refuse every connection from a network that has had no successful\n"
+                + " login recently. The proxy keeps the /24 (IPv4) or /48 (IPv6) prefix of each client that finished\n"
+                + " a login, never the exact address, and the set only fills while this is true: turn it on well\n"
+                + " BEFORE the attack. Only the network is judged. A new player on a new network cannot join until\n"
+                + " the mode returns to normal. In observe mode the connections that would be refused are only\n"
+                + " counted (source_observed); enforced ones are counted as source_refused.",
+            "advanced.attack-known-sources-only",
+            false
+        ),
+        migration(
+            "The most prefixes the known-sources set holds. When it is full the oldest one is forgotten.",
+            "advanced.attack-known-sources-max",
+            20000
+        ),
+        migration(
+            "Hours a prefix stays known after its last successful login.",
+            "advanced.attack-known-sources-ttl-hours",
+            168
+        ),
+        migration(
+            "Where the known-sources set is saved (outside the Netty event loops) and read back at startup, so\n"
+                + " that a restart during an attack does not lock every player out. Prefixes and the time of their\n"
+                + " last login, nothing else. Relative to the proxy's directory.",
+            "advanced.attack-known-sources-file",
+            "known-sources.txt"
+        ),
+        migration(
+            "Seconds between two saves, made only if a login was seen since the last one. Also saved at\n"
+                + " shutdown. Read at startup.",
+            "advanced.attack-known-sources-save-seconds",
+            300
+        ),
+        migration(
+            "A player's network is only recorded once the player has stayed connected this many seconds after\n"
+                + " the login (not at the login itself): otherwise a single account could fill the set with the\n"
+                + " networks of an attacker just by logging in and out. 0 = recorded at the login.",
+            "advanced.attack-known-source-min-play-seconds",
+            300
+        ),
+        migration(
+            "The most networks one account (UUID) may have recorded within attack-known-sources-ttl-hours: a\n"
+                + " single account logging in from thousands of networks cannot poison the set. A player who uses\n"
+                + " more networks than that (home, school, mobile, VPN) is only judged by the first ones.",
+            "advanced.attack-known-source-max-per-account",
+            3
         ),
 
         // [observability]
@@ -457,12 +601,20 @@ public class BtcConfigMigrations {
   }
 
   private static ConfigurationMigration migration(String comment, String key, Object defaultValue) {
-    if (comment != null) {
-      comment = Stream.of(comment.split("\n"))
-          .map(line -> !line.startsWith(" ") ? (" " + line) : line)
-          .collect(Collectors.joining("\n"));
-    }
+    return new BtcSimpleMigration(key, defaultValue, indent(comment));
+  }
 
-    return new BtcSimpleMigration(key, defaultValue, comment);
+  private static ConfigurationMigration legacyDefaultMigration(String comment, String key,
+      Object defaultValue, Object legacyDefault) {
+    return new BtcLegacyDefaultMigration(key, defaultValue, indent(comment), legacyDefault);
+  }
+
+  private static String indent(String comment) {
+    if (comment == null) {
+      return null;
+    }
+    return Stream.of(comment.split("\n"))
+        .map(line -> !line.startsWith(" ") ? (" " + line) : line)
+        .collect(Collectors.joining("\n"));
   }
 }

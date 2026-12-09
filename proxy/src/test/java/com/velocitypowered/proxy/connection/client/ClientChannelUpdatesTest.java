@@ -26,6 +26,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.ConnectionAdmission;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.player.PlayerChannelRegisterEvent;
 import com.velocitypowered.api.event.player.PlayerChannelUnregisterEvent;
 import com.velocitypowered.api.network.ProtocolVersion;
@@ -239,6 +242,8 @@ class ClientChannelUpdatesTest {
   private static VelocityServer serverWith(final VelocityEventManager events) {
     final VelocityServer server = mock(VelocityServer.class);
     when(server.getEventManager()).thenReturn(events);
+    when(server.getConnectionAdmission()).thenReturn(new ConnectionAdmission(
+        HandshakeHosts.of(HandshakeHosts.Mode.OFF, List.of(), List.of()), new AdmissionStats()));
     return server;
   }
 

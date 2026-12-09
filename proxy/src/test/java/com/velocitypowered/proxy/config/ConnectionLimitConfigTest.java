@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import java.io.IOException;
 import java.io.InputStream;
@@ -60,12 +61,17 @@ class ConnectionLimitConfigTest {
     return VelocityConfiguration.read(file);
   }
 
+  private static ConnectionAdmission admission(final VelocityConfiguration config,
+      final AdmissionStats stats) {
+    return config.createConnectionAdmission(stats, new AttackMode(System::currentTimeMillis, stats));
+  }
+
   @Test
   void theShippedFileLimitsNothingAndSetsNoDeadline(@TempDir final Path dir) throws IOException {
     final VelocityConfiguration config = read(dir, LIMIT, WINDOW, EXEMPT, DEADLINE);
 
     assertTrue(config.validate());
-    final ConnectionAdmission admission = config.createConnectionAdmission(new AdmissionStats());
+    final ConnectionAdmission admission = admission(config, new AdmissionStats());
     for (int i = 0; i < 500; i++) {
       assertTrue(admission.admitConnection(InetAddress.ofLiteral("203.0.113.9")));
     }
@@ -80,7 +86,7 @@ class ConnectionLimitConfigTest {
 
     assertTrue(config.validate());
     final AdmissionStats stats = new AdmissionStats();
-    final ConnectionAdmission admission = config.createConnectionAdmission(stats);
+    final ConnectionAdmission admission = admission(config, stats);
     final InetAddress client = InetAddress.ofLiteral("203.0.113.9");
     assertTrue(admission.admitConnection(client));
     assertTrue(admission.admitConnection(client));
@@ -99,10 +105,10 @@ class ConnectionLimitConfigTest {
     final AdmissionStats stats = new AdmissionStats();
     final InetAddress client = InetAddress.ofLiteral("203.0.113.9");
 
-    final ConnectionAdmission before = config.createConnectionAdmission(stats);
+    final ConnectionAdmission before = admission(config, stats);
     before.admitConnection(client);
     before.admitConnection(client);
-    final ConnectionAdmission after = config.createConnectionAdmission(stats);
+    final ConnectionAdmission after = admission(config, stats);
 
     assertTrue(after.admitConnection(client), "the window starts again");
     assertEquals(1, stats.count(AdmissionStats.Result.RATE_LIMITED), "the counter is kept");

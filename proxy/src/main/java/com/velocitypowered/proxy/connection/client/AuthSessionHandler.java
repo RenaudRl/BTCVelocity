@@ -319,6 +319,10 @@ public class AuthSessionHandler implements MinecraftSessionHandler {
   }
 
   private void sendLoginSuccess(final ConnectedPlayer player) {
+    // The network of a player who got in and stayed is a known source for the attack mode (a map
+    // write, no I/O): recorded after attack-known-source-min-play-seconds, not at the login.
+    server.getAttackMode().recordLoginAfterPlay(player.getUniqueId(),
+        player.getRemoteAddress().getAddress(), mcConnection.getChannel());
     player.fullyConnected();
 
     ServerLoginSuccessPacket success = new ServerLoginSuccessPacket();
