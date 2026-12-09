@@ -49,16 +49,25 @@ class PluginChannelsAdmissionTest {
   }
 
   @Test
-  void enforceLetsVanillaFloodgateGeyserAndBtcChannelsThrough() {
+  void enforceLetsVanillaFloodgateAndGeyserChannelsThrough() {
     final AdmissionStats stats = new AdmissionStats();
     final ConnectionAdmission admission = admission(HandshakeHosts.Mode.ENFORCE, stats);
 
     for (final String channel : List.of("minecraft:brand", "floodgate:skin", "floodgate:form",
-        "geyser:anything", "btc:bridge", "Minecraft:Brand")) {
+        "geyser:anything", "Minecraft:Brand")) {
       assertEquals(HandshakeHosts.Verdict.ADMIT, admission.checkChannel(channel), channel);
     }
 
     assertEquals(0, stats.count(AdmissionStats.Result.CHANNEL_REFUSED));
+  }
+
+  @Test
+  void enforceDropsBtcChannelsFromAClientByDefault() {
+    final ConnectionAdmission admission =
+        admission(HandshakeHosts.Mode.ENFORCE, new AdmissionStats());
+
+    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkChannel("btc:bridge"));
+    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkChannel("btc:bedrock"));
   }
 
   @Test
@@ -67,7 +76,7 @@ class PluginChannelsAdmissionTest {
         admission(HandshakeHosts.Mode.ENFORCE, new AdmissionStats());
 
     assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkChannel("minecraftevil:x"));
-    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkChannel("btc"));
+    assertEquals(HandshakeHosts.Verdict.REFUSE, admission.checkChannel("geyser"));
   }
 
   @Test

@@ -37,8 +37,16 @@ import java.util.Locale;
  */
 public final class PluginChannels {
 
-  /** Vanilla, Floodgate, Geyser and BTC: what a BTC client and a Bedrock player send. */
+  /**
+   * Vanilla, Floodgate and Geyser: what a client and a Bedrock player send. No {@code btc:} channel:
+   * they only flow between the backends and the proxy, a client writing on one could be taken for
+   * the proxy.
+   */
   public static final List<String> DEFAULT_ALLOWED =
+      List.of("minecraft:*", "floodgate:*", "geyser:*");
+
+  /** What the shipped file listed before {@code btc:*} was dropped; see the migration. */
+  public static final List<String> FORMER_DEFAULT_ALLOWED =
       List.of("minecraft:*", "floodgate:*", "geyser:*", "btc:*");
 
   private static final char WILDCARD = '*';

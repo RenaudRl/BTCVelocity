@@ -255,12 +255,15 @@ public class BtcConfigMigrations {
             "advanced.plugin-channel-filter",
             "observe"
         ),
-        migration(
+        legacyDefaultMigration(
             "Channels a client may use: \"namespace:path\", or \"namespace:*\" for a whole namespace (a star only\n"
-                + " as the last character). Default: vanilla, Floodgate, Geyser and BTC. Add what your clients'\n"
-                + " mods send (for example \"worldedit:cui\") once observe has shown it.",
+                + " as the last character). Default: vanilla, Floodgate and Geyser. No \"btc:*\": the btc: channels\n"
+                + " only flow between the backends and the proxy, a client must not write on them. Add what your\n"
+                + " clients' mods send (for example \"worldedit:cui\") once observe has shown it.",
             "advanced.plugin-channel-allowed",
-            PluginChannels.DEFAULT_ALLOWED
+            PluginChannels.DEFAULT_ALLOWED,
+            // A file that still holds the former default exactly is moved to the new one.
+            PluginChannels.FORMER_DEFAULT_ALLOWED
         ),
         migration(
             "What to do with a backend that a plugin registers at run time (ProxyServer#registerServer, which is\n"
@@ -581,12 +584,20 @@ public class BtcConfigMigrations {
   }
 
   private static ConfigurationMigration migration(String comment, String key, Object defaultValue) {
-    if (comment != null) {
-      comment = Stream.of(comment.split("\n"))
-          .map(line -> !line.startsWith(" ") ? (" " + line) : line)
-          .collect(Collectors.joining("\n"));
-    }
+    return new BtcSimpleMigration(key, defaultValue, indent(comment));
+  }
 
-    return new BtcSimpleMigration(key, defaultValue, comment);
+  private static ConfigurationMigration legacyDefaultMigration(String comment, String key,
+      Object defaultValue, Object legacyDefault) {
+    return new BtcLegacyDefaultMigration(key, defaultValue, indent(comment), legacyDefault);
+  }
+
+  private static String indent(String comment) {
+    if (comment == null) {
+      return null;
+    }
+    return Stream.of(comment.split("\n"))
+        .map(line -> !line.startsWith(" ") ? (" " + line) : line)
+        .collect(Collectors.joining("\n"));
   }
 }

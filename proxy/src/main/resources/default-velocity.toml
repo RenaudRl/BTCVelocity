@@ -336,9 +336,10 @@ handshake-allowed-hosts = []
 plugin-channel-filter = "observe"
 
 # Channels a client may use: "namespace:path", or "namespace:*" for a whole namespace (a star is only
-# accepted as the last character). Default: vanilla, Floodgate, Geyser and BTC. Add what your clients'
-# mods send (for example "worldedit:cui") once observe has shown it.
-plugin-channel-allowed = ["minecraft:*", "floodgate:*", "geyser:*", "btc:*"]
+# accepted as the last character). Default: vanilla, Floodgate and Geyser. No "btc:*": the btc:
+# channels only flow between the backends and the proxy, a client must not write on them. Add what
+# your clients' mods send (for example "worldedit:cui") once observe has shown it.
+plugin-channel-allowed = ["minecraft:*", "floodgate:*", "geyser:*"]
 
 # What to do with a backend that a plugin registers at run time (ProxyServer#registerServer, which
 # is what btc-cloudnet-registry does with the services CloudNet publishes) when its address is outside

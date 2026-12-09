@@ -35,6 +35,9 @@ class PluginChannelConfigTest {
 
   private static final String OBSERVE = "plugin-channel-filter = \"observe\"";
   private static final String DEFAULT_LIST =
+      "plugin-channel-allowed = [\"minecraft:*\", \"floodgate:*\", \"geyser:*\"]";
+  /** What the shipped file listed before btc:* was dropped (no client uses a btc: channel). */
+  private static final String LEGACY_LIST =
       "plugin-channel-allowed = [\"minecraft:*\", \"floodgate:*\", \"geyser:*\", \"btc:*\"]";
 
   private static VelocityConfiguration read(final Path dir, final String filterLine,
@@ -47,7 +50,7 @@ class PluginChannelConfigTest {
       text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
     assertTrue(text.contains(OBSERVE), "the filter ships in observe");
-    assertTrue(text.contains(DEFAULT_LIST), "the list ships with vanilla, Floodgate, Geyser, BTC");
+    assertTrue(text.contains(DEFAULT_LIST), "the list ships with vanilla, Floodgate and Geyser");
     text = text.replace(OBSERVE, filterLine).replace(DEFAULT_LIST, listLine)
         .replace("forwarding-secret-file = \"forwarding.secret\"",
             "forwarding-secret-file = '" + secret + "'");
@@ -57,13 +60,33 @@ class PluginChannelConfigTest {
   }
 
   @Test
-  void theShippedFileObservesAndAllowsTheBtcChannels(@TempDir final Path dir) throws IOException {
+  void theShippedFileObservesAndDoesNotAllowBtcChannels(@TempDir final Path dir)
+      throws IOException {
     final VelocityConfiguration config = read(dir, OBSERVE, DEFAULT_LIST);
 
     assertTrue(config.validate());
     assertEquals(HandshakeHosts.Mode.OBSERVE, config.getPluginChannels().mode());
     assertEquals(HandshakeHosts.Verdict.ADMIT, config.getPluginChannels().check("floodgate:skin"));
     assertEquals(HandshakeHosts.Verdict.OBSERVED, config.getPluginChannels().check("evilmod:x"));
+    assertEquals(HandshakeHosts.Verdict.OBSERVED, config.getPluginChannels().check("btc:bridge"),
+        "a client must not write on a btc: channel");
+  }
+
+  @Test
+  void anOldFileThatHoldsExactlyTheFormerDefaultLosesBtcStar(@TempDir final Path dir)
+      throws IOException {
+    final VelocityConfiguration config = read(dir, OBSERVE, LEGACY_LIST);
+
+    assertEquals(HandshakeHosts.Verdict.OBSERVED, config.getPluginChannels().check("btc:bridge"));
+    assertEquals(HandshakeHosts.Verdict.ADMIT, config.getPluginChannels().check("geyser:x"));
+  }
+
+  @Test
+  void aListTheOperatorEditedKeepsBtcStar(@TempDir final Path dir) throws IOException {
+    final VelocityConfiguration config = read(dir, OBSERVE,
+        "plugin-channel-allowed = [\"minecraft:*\", \"btc:*\"]");
+
+    assertEquals(HandshakeHosts.Verdict.ADMIT, config.getPluginChannels().check("btc:bridge"));
   }
 
   @Test
@@ -73,7 +96,7 @@ class PluginChannelConfigTest {
 
     assertTrue(config.validate());
     assertEquals(HandshakeHosts.Mode.OBSERVE, config.getPluginChannels().mode());
-    assertEquals(HandshakeHosts.Verdict.ADMIT, config.getPluginChannels().check("btc:bridge"));
+    assertEquals(HandshakeHosts.Verdict.ADMIT, config.getPluginChannels().check("geyser:x"));
   }
 
   @Test
