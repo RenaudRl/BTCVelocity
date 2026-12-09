@@ -26,8 +26,10 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -188,6 +190,34 @@ class KnownSourcesTest {
     assertTrue(restarted.contains(ip("203.0.113.77")));
     assertTrue(restarted.contains(ip("2001:db8:1:ffff::9")));
     assertFalse(restarted.contains(ip("203.0.114.1")));
+  }
+
+  @Test
+  void theSnapshotIsReadableByItsOwnerOnlyWhereTheFileSystemHasPosixRights(@TempDir final Path dir)
+      throws IOException {
+    Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"),
+        "no POSIX permissions on this file system (Windows): nothing to check");
+    final Path file = dir.resolve("known-sources.txt");
+    // A leftover of a crash, or of an older version, with the default (loose) rights.
+    final Path leftover = dir.resolve("known-sources.txt.tmp");
+    Files.writeString(leftover, "old");
+    Files.setPosixFilePermissions(leftover, PosixFilePermissions.fromString("rw-r--r--"));
+    configured(10).record(ip("203.0.113.9"));
+
+    assertTrue(sources.saveIfChanged(file));
+
+    assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file));
+  }
+
+  @Test
+  void theSnapshotIsStillWrittenWhereThereAreNoPosixRights(@TempDir final Path dir)
+      throws IOException {
+    final Path file = dir.resolve("known-sources.txt");
+    configured(10).record(ip("203.0.113.9"));
+
+    assertTrue(sources.saveIfChanged(file));
+
+    assertTrue(Files.readString(file, StandardCharsets.UTF_8).contains("203.0.113.0/24"));
   }
 
   @Test

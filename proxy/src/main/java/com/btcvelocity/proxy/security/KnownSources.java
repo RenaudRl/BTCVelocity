@@ -25,10 +25,13 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
@@ -52,6 +55,7 @@ public final class KnownSources {
   private static final int IPV6_PREFIX_BITS = 48;
   private static final int IPV4_LENGTH = 4;
   private static final char SEPARATOR = '\t';
+  private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
 
   private final LongSupplier clockMillis;
   // Prefix text, e.g. "203.0.113.0/24", to the time of its last successful login.
@@ -192,13 +196,27 @@ public final class KnownSources {
         Files.createDirectories(parent);
       }
       final Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
-      Files.write(temporary, lines, StandardCharsets.UTF_8);
+      writeOwnerOnly(temporary, lines);
       Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     } catch (final IOException failure) {
       this.changed.set(true);
       throw failure;
     }
     return true;
+  }
+
+  /**
+   * Writes the lines to a new file only the owner can read (a network prefix and a login time are
+   * personal data). Where the file system has no POSIX permissions (Windows) the default applies.
+   */
+  private static void writeOwnerOnly(final Path file, final List<String> lines) throws IOException {
+    if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      // Created with 600, not changed afterwards: no moment when the umask leaves it readable.
+      // A leftover of a crash may have looser rights: it is replaced, not reused.
+      Files.deleteIfExists(file);
+      Files.createFile(file, PosixFilePermissions.asFileAttribute(OWNER_ONLY));
+    }
+    Files.write(file, lines, StandardCharsets.UTF_8);
   }
 
   /**
