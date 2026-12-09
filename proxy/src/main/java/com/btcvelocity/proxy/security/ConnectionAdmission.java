@@ -189,7 +189,7 @@ public final class ConnectionAdmission {
     if (limiter.attempt(limitKey(source))) {
       return true;
     }
-    this.stats.record(AdmissionStats.Result.RATE_LIMITED);
+    this.stats.record(AdmissionStats.Result.RATE_LIMITED, source);
     if (this.rateWarned.compareAndSet(false, true)) {
       LOGGER.warn("Connection rate limit reached by {}: closing its connections until the window "
           + "ends (connection-rate-limit, or attack-connection-rate-limit during an attack; further "
@@ -218,9 +218,13 @@ public final class ConnectionAdmission {
     return verdict != HandshakeHosts.Verdict.REFUSE;
   }
 
-  /** Counts a connection closed for being late with its handshake. */
-  public void recordHandshakeTimeout() {
-    this.stats.record(AdmissionStats.Result.HANDSHAKE_TIMEOUT);
+  /**
+   * Counts a connection closed for being late with its handshake.
+   *
+   * @param source the client address, or {@code null} if it is not an IP address
+   */
+  public void recordHandshakeTimeout(final @Nullable InetAddress source) {
+    this.stats.record(AdmissionStats.Result.HANDSHAKE_TIMEOUT, source);
     if (this.timeoutWarned.compareAndSet(false, true)) {
       LOGGER.warn("Closing a connection that did not send its handshake within {} ms "
           + "(handshake-timeout-ms; further ones are not logged, see btc_proxy_admission_total)",
@@ -274,9 +278,11 @@ public final class ConnectionAdmission {
    * @param serverAddress the host as it came in the handshake packet
    * @param exempt whether this connection is not judged (the Geyser listener: Geyser sends the
    *               address it was configured with, not a public name)
+   * @param source the client address, or {@code null} if it is not an IP address
    * @return {@link HandshakeHosts.Verdict#REFUSE} if the connection must be closed
    */
-  public HandshakeHosts.Verdict checkHost(final String serverAddress, final boolean exempt) {
+  public HandshakeHosts.Verdict checkHost(final String serverAddress, final boolean exempt,
+      final @Nullable InetAddress source) {
     if (exempt) {
       return HandshakeHosts.Verdict.ADMIT;
     }
@@ -287,7 +293,7 @@ public final class ConnectionAdmission {
         logObserved(serverAddress);
       }
       case REFUSE -> {
-        this.stats.record(AdmissionStats.Result.HOST_REFUSED);
+        this.stats.record(AdmissionStats.Result.HOST_REFUSED, source);
         logRefused(serverAddress);
       }
       default -> { }

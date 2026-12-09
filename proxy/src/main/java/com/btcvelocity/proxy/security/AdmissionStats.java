@@ -17,10 +17,12 @@
 
 package com.btcvelocity.proxy.security;
 
+import java.net.InetAddress;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What the pre-handshake admission checks did since the proxy started, for {@code /metrics}.
@@ -59,7 +61,7 @@ public final class AdmissionStats {
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);
-  private volatile Consumer<Result> listener = result -> { };
+  private volatile BiConsumer<Result, @Nullable InetAddress> listener = (result, source) -> { };
 
   /** Creates zeroed counters. */
   public AdmissionStats() {
@@ -69,22 +71,32 @@ public final class AdmissionStats {
   }
 
   /**
-   * Counts one outcome.
+   * Counts one outcome whose source is unknown or does not matter.
    *
    * @param result what happened
    */
   public void record(final Result result) {
+    record(result, null);
+  }
+
+  /**
+   * Counts one outcome.
+   *
+   * @param result what happened
+   * @param source the client address behind it (after PROXY protocol resolution), or {@code null}
+   */
+  public void record(final Result result, final @Nullable InetAddress source) {
     counters.get(result).increment();
-    listener.accept(result);
+    listener.accept(result, source);
   }
 
   /**
    * Tells {@code listener} about every outcome counted from now on, on the thread that counted it:
    * it must not block. There is one listener (the attack mode), a second call replaces it.
    *
-   * @param listener what to call after each {@link #record}
+   * @param listener what to call after each {@link #record}, with the source if there was one
    */
-  public void onRecord(final Consumer<Result> listener) {
+  public void onRecord(final BiConsumer<Result, @Nullable InetAddress> listener) {
     this.listener = listener;
   }
 

@@ -614,9 +614,10 @@ public final class VelocityConfiguration implements ProxyConfig {
         valid = false;
       }
     }
-    if (advanced.attackTriggerCount < 0) {
-      LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count >= 1",
-          advanced.attackTriggerCount);
+    if (advanced.attackTriggerCount < 0 || advanced.attackTriggerCount == 1) {
+      // A count of networks: 1 would let a single client switch the mode on.
+      LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count of "
+          + "distinct networks >= 2", advanced.attackTriggerCount);
       valid = false;
     } else if (advanced.attackTriggerCount > 0 && advanced.attackTriggerWindowSeconds < 1) {
       LOGGER.error("Invalid attack-trigger-window-seconds {}: expected at least 1",
@@ -2479,7 +2480,7 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private String attackMode = "observe";
 
-    /** Counted attack signs within the window that switch the attack mode on; 0 = never by itself. */
+    /** Distinct networks showing an attack sign within the window that switch the mode on; 0 = never. */
     @Expose
     private int attackTriggerCount = 0;
 

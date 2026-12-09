@@ -22,8 +22,8 @@ package com.btcvelocity.proxy.security;
  *
  * @param mode {@link HandshakeHosts.Mode#OFF} never switches, {@code OBSERVE} switches and counts but
  *             tightens nothing, {@code ENFORCE} switches and tightens
- * @param triggerCount counted events within the window that switch the mode on by itself; 0 = never
- *                     by itself (the command still works)
+ * @param triggerCount distinct networks showing a sign of an attack within the window that switch
+ *                     the mode on by itself; 0 = never by itself (the command still works)
  * @param triggerWindowMillis the window those events are counted in
  * @param durationMillis how long the mode lasts after the last switch-on, before it returns to
  *                       normal on its own

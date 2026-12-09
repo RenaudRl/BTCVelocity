@@ -18,20 +18,25 @@
 package com.btcvelocity.proxy.security;
 
 import java.net.InetAddress;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The proxy's attack mode: a switch that the checks of the core read to tighten themselves while an
  * attack lasts, and that returns to normal on its own.
  *
  * <p>It switches on when the events {@link AdmissionStats} already counts as signs of an attack
- * ({@code rate_limited}, {@code handshake_timeout}, {@code host_refused}, {@code channel_refused})
- * reach {@link AttackModeSettings#triggerCount()} within the window, or when an operator asks. It
+ * ({@code rate_limited}, {@code handshake_timeout}, {@code host_refused}) come from
+ * {@link AttackModeSettings#triggerCount()} distinct networks (the {@link KnownSources} prefix: /24
+ * IPv4, /48 IPv6) within the window, or when an operator asks: a single client, however loud, never
+ * switches it. It
  * switches off {@link AttackModeSettings#durationMillis()} after the last switch-on: a wave that
  * goes on renews it, the return needs a calm of that length. In {@code observe} mode the switch is
  * logged and counted but {@link #isTightening()} stays {@code false}.
@@ -57,7 +62,8 @@ public final class AttackMode {
 
   // Fixed window: a burst astride two windows counts at most twice the threshold apart. Upgrade to
   // buckets only if that proves too coarse; the threshold is a rough signal, not an exact limit.
-  private record Window(long startMillis, AtomicInteger count) {
+  // The networks (KnownSources prefixes) that showed a sign in the window, and how many of them.
+  private record Window(long startMillis, Set<String> sources, AtomicInteger count) {
   }
 
   private final LongSupplier clockMillis;
@@ -77,7 +83,8 @@ public final class AttackMode {
   public AttackMode(final LongSupplier clockMillis, final AdmissionStats stats) {
     this.clockMillis = clockMillis;
     this.stats = stats;
-    this.window = new AtomicReference<>(new Window(clockMillis.getAsLong(), new AtomicInteger()));
+    this.window = new AtomicReference<>(
+        new Window(clockMillis.getAsLong(), ConcurrentHashMap.newKeySet(), new AtomicInteger()));
     this.knownSources = new KnownSources(clockMillis);
   }
 
@@ -143,9 +150,11 @@ public final class AttackMode {
    *
    * @param result what {@link AdmissionStats} just recorded; anything that is not a sign of an
    *               attack is ignored
+   * @param source the client address behind it, or {@code null}
    */
-  public void onEvent(final AdmissionStats.Result result) {
-    if (!isAttackSign(result)) {
+  public void onEvent(final AdmissionStats.Result result, final @Nullable InetAddress source) {
+    // No source, no count: one client must never be able to switch the mode on (see Window).
+    if (source == null || !isAttackSign(result)) {
       return;
     }
     final AttackModeSettings current = this.settings;
@@ -155,21 +164,33 @@ public final class AttackMode {
     final long now = this.clockMillis.getAsLong();
     Window counting = this.window.get();
     if (now - counting.startMillis() >= current.triggerWindowMillis()) {
-      final Window fresh = new Window(now, new AtomicInteger());
+      final Window fresh = new Window(now, ConcurrentHashMap.newKeySet(), new AtomicInteger());
       counting = this.window.compareAndSet(counting, fresh) ? fresh : this.window.get();
     }
-    // Equality, not "at least": one switch (or renewal) per window, not one per event of a flood.
-    if (counting.count().incrementAndGet() == current.triggerCount()) {
-      switchOn(current, now, "%d events counted within %d s".formatted(
+    // Once the threshold is reached nothing more is stored: the set never outgrows it by much,
+    // however many networks a flood comes from.
+    if (counting.count().get() >= current.triggerCount()) {
+      return;
+    }
+    // Only the thread that adds a new network increments, so exactly one reaches the threshold:
+    // one switch (or renewal) per window, not one per event of a flood.
+    if (counting.sources().add(KnownSources.prefixOf(source))
+        && counting.count().incrementAndGet() == current.triggerCount()) {
+      switchOn(current, now, "%d distinct networks showed signs of an attack within %d s".formatted(
           current.triggerCount(), current.triggerWindowMillis() / 1000));
     }
   }
 
+  /**
+   * The signs of an attack. A refused plugin channel is not one: it comes from a client that has
+   * already logged in, which is cut off on its own, and a single modded client would send it.
+   */
   private static boolean isAttackSign(final AdmissionStats.Result result) {
     return switch (result) {
-      case RATE_LIMITED, HANDSHAKE_TIMEOUT, HOST_REFUSED, CHANNEL_REFUSED -> true;
-      case HOST_OBSERVED, DRAINING, PACKET_LIMIT, CHANNEL_OBSERVED, BACKEND_OBSERVED,
-          BACKEND_REFUSED, ATTACK_MODE_STARTED, SOURCE_OBSERVED, SOURCE_REFUSED -> false;
+      case RATE_LIMITED, HANDSHAKE_TIMEOUT, HOST_REFUSED -> true;
+      case HOST_OBSERVED, DRAINING, PACKET_LIMIT, CHANNEL_OBSERVED, CHANNEL_REFUSED,
+          BACKEND_OBSERVED, BACKEND_REFUSED, ATTACK_MODE_STARTED, SOURCE_OBSERVED,
+          SOURCE_REFUSED -> false;
     };
   }
 

@@ -121,6 +121,9 @@ class AttackModeConfigTest {
       assertFalse(read(dir, "attack-mode = " + bad).validate(), bad);
     }
     assertFalse(read(dir, "attack-trigger-count = -1").validate());
+    assertFalse(read(dir, "attack-trigger-count = 1").validate(),
+        "the count is of distinct networks: 1 would let a single client switch the mode on");
+    assertTrue(read(dir, "attack-trigger-count = 2").validate());
     assertFalse(read(dir, "attack-trigger-count = 5", "attack-trigger-window-seconds = 0").validate());
     assertTrue(read(dir, "attack-trigger-window-seconds = 0").validate(),
         "the window does not matter while the threshold is 0");

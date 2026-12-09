@@ -318,20 +318,22 @@ public class BtcConfigMigrations {
         migration(
             "Attack mode: a switch that the connection checks read to tighten themselves while an attack\n"
                 + " lasts, and that returns to normal on its own. It switches on when the signs the proxy already\n"
-                + " counts (btc_proxy_admission_total: rate_limited, handshake_timeout, host_refused,\n"
-                + " channel_refused) reach attack-trigger-count within attack-trigger-window-seconds, or on\n"
-                + " /velocity attackmode on.\n"
+                + " counts (btc_proxy_admission_total: rate_limited, handshake_timeout, host_refused) come from\n"
+                + " attack-trigger-count DISTINCT networks (/24 IPv4, /48 IPv6) within attack-trigger-window-seconds,\n"
+                + " or on /velocity attackmode on. One client, however loud, never switches it.\n"
                 + " \"off\" never switches; the command is refused. \"observe\" (default) switches, logs it and counts\n"
                 + " it (result attack_mode_started, gauge btc_proxy_attack_mode) and tightens NOTHING: run it\n"
                 + " first to calibrate the threshold. \"enforce\" switches and tightens.\n"
-                + " Those four signs only exist while their own filter or limit is on (connection-rate-limit,\n"
-                + " handshake-timeout-ms, handshake-host-filter and plugin-channel-filter in \"enforce\").",
+                + " Those signs only exist while their own filter or limit is on (connection-rate-limit,\n"
+                + " handshake-timeout-ms, handshake-host-filter in \"enforce\"). A refused plugin channel is not\n"
+                + " one: it comes from a player who is already logged in.",
             "advanced.attack-mode",
             "observe"
         ),
         migration(
-            "Signs that switch the attack mode on, within attack-trigger-window-seconds. 0 (default) = never\n"
-                + " by itself: only the command switches it on.",
+            "Distinct networks (/24 IPv4, /48 IPv6) that must show a sign within attack-trigger-window-seconds\n"
+                + " to switch the attack mode on. 0 (default) = never by itself: only the command switches it on.\n"
+                + " At least 2 otherwise (1 would let a single client do it); start high, for example 20.",
             "advanced.attack-trigger-count",
             0
         ),
