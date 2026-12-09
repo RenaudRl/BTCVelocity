@@ -51,7 +51,11 @@ public final class AdmissionStats {
     /** A backend registered at run time outside the allowed networks, registration refused. */
     BACKEND_REFUSED,
     /** The attack mode switched from normal to on, by itself or by command (not its renewals). */
-    ATTACK_MODE_STARTED
+    ATTACK_MODE_STARTED,
+    /** A connection from a network with no recent login during the attack mode, observe mode. */
+    SOURCE_OBSERVED,
+    /** A connection from a network with no recent login during the attack mode, closed. */
+    SOURCE_REFUSED
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);

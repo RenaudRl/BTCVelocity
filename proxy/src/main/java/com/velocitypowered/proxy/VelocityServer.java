@@ -261,6 +261,12 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   /** Inert until the configuration is read; fed by the counters of {@link #admissionStats}. */
   private final AttackMode attackMode = new AttackMode(System::currentTimeMillis, admissionStats);
 
+  /** Saves the known sources while they change; null when attack-mode is off. */
+  private volatile @Nullable ScheduledTask knownSourcesTask;
+
+  /** The file that task saves to, as read at startup (a reload does not move it). */
+  private volatile Path knownSourcesFile = Path.of("known-sources.txt");
+
   private final ClientChannelHooks clientChannelHooks = new ClientChannelHooks();
 
   private volatile @MonotonicNonNull ConnectionAdmission connectionAdmission;
@@ -429,6 +435,38 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
    */
   public VelocityBridgeChannel getBridgeChannel() {
     return bridgeChannel;
+  }
+
+  /**
+   * Reads the known sources saved by the last run, then saves them again while they change. The
+   * file I/O runs on the scheduler's threads and at startup/shutdown, never on a Netty event loop.
+   */
+  private void startKnownSourcesSnapshots() {
+    final Path file = Path.of(configuration.getAttackKnownSourcesFile());
+    if (attackMode.status().mode() == HandshakeHosts.Mode.OFF) {
+      return;
+    }
+    this.knownSourcesFile = file;
+    try {
+      LOGGER.info("Loaded {} known source network(s) from {}",
+          attackMode.knownSources().load(file), file);
+    } catch (final IOException e) {
+      LOGGER.warn("Could not read the known sources from {}: starting with none", file, e);
+    }
+    final int seconds = configuration.getAttackKnownSourcesSaveSeconds();
+    knownSourcesTask = scheduler
+        .buildTask(VelocityVirtualPlugin.INSTANCE, () -> saveKnownSources(file))
+        .delay(seconds, TimeUnit.SECONDS)
+        .repeat(seconds, TimeUnit.SECONDS)
+        .schedule();
+  }
+
+  private void saveKnownSources(final Path file) {
+    try {
+      attackMode.knownSources().saveIfChanged(file);
+    } catch (final IOException e) {
+      LOGGER.warn("Could not save the known sources to {}: will try again", file, e);
+    }
   }
 
   /**
@@ -705,6 +743,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(configuration.getLoginRatelimit());
     attackMode.configure(configuration.getAttackModeSettings());
     admissionStats.onRecord(attackMode::onEvent);
+    startKnownSourcesSnapshots();
     connectionAdmission = configuration.createConnectionAdmission(admissionStats, attackMode);
     commandRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getCommandRatelimit());
     tabCompleteRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getTabCompleteRatelimit());
@@ -1222,6 +1261,12 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
       }
 
       shutdownRedis();
+
+      final ScheduledTask snapshots = this.knownSourcesTask;
+      if (snapshots != null) {
+        snapshots.cancel();
+        saveKnownSources(this.knownSourcesFile);
+      }
 
       // Shut down PostgreSQL storage if it is enabled, stopping the heartbeat first so
       // that it can never run against an already closed storage service.

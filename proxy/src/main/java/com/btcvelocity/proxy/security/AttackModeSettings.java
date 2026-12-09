@@ -33,13 +33,19 @@ package com.btcvelocity.proxy.security;
  *                           tightened. Never looser than the usual one
  * @param connectionRateLimit connections a source may open per {@code connection-rate-window-ms}
  *                            while the mode tightens; 0 = the usual limit stays
+ * @param knownSourcesOnly whether, while the mode tightens, only the network prefixes of recent
+ *                         successful logins may connect; the set is only kept while this is
+ *                         {@code true} (and the mode is not off)
+ * @param knownSourcesMax the most prefixes the set holds
+ * @param knownSourcesTtlMillis how long a prefix stays known after its last successful login
  */
 public record AttackModeSettings(HandshakeHosts.Mode mode, int triggerCount,
                                  long triggerWindowMillis, long durationMillis,
                                  long handshakeTimeoutMillis, long loginTimeoutMillis,
-                                 int connectionRateLimit) {
+                                 int connectionRateLimit, boolean knownSourcesOnly,
+                                 int knownSourcesMax, long knownSourcesTtlMillis) {
 
   /** Attack mode switched off in the configuration: nothing ever happens. */
   public static final AttackModeSettings OFF =
-      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1, 0, 0, 0);
+      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1, 0, 0, 0, false, 1, 1);
 }

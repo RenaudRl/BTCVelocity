@@ -319,6 +319,8 @@ public class AuthSessionHandler implements MinecraftSessionHandler {
   }
 
   private void sendLoginSuccess(final ConnectedPlayer player) {
+    // The network of a player who got in is a known source for the attack mode (a map write, no I/O).
+    server.getAttackMode().recordLogin(player.getRemoteAddress().getAddress());
     player.fullyConnected();
 
     ServerLoginSuccessPacket success = new ServerLoginSuccessPacket();

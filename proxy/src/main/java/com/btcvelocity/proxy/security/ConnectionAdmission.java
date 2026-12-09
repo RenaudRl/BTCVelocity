@@ -65,6 +65,7 @@ public final class ConnectionAdmission {
   private final AtomicBoolean refusalWarned = new AtomicBoolean();
   private final AtomicBoolean observeCapWarned = new AtomicBoolean();
   private final AtomicBoolean rateWarned = new AtomicBoolean();
+  private final AtomicBoolean sourceWarned = new AtomicBoolean();
   private final AtomicBoolean timeoutWarned = new AtomicBoolean();
   private final AtomicBoolean packetLimitWarned = new AtomicBoolean();
 
@@ -180,6 +181,9 @@ public final class ConnectionAdmission {
     if (this.connectionExempt.contains(source)) {
       return true;
     }
+    if (!admitKnownSource(source)) {
+      return false;
+    }
     final Ratelimiter<InetAddress> limiter =
         this.attackMode.isTightening() ? this.attackConnectionLimiter : this.connectionLimiter;
     if (limiter.attempt(limitKey(source))) {
@@ -194,6 +198,24 @@ public final class ConnectionAdmission {
       LOGGER.debug("Connection rate limit reached by {}", LogAddress.mask(source));
     }
     return false;
+  }
+
+  // Not counted towards the attack threshold (see AttackMode#isAttackSign): refusing the strangers
+  // of an attack must not keep the attack going on its own.
+  private boolean admitKnownSource(final InetAddress source) {
+    final HandshakeHosts.Verdict verdict = this.attackMode.checkSource(source);
+    switch (verdict) {
+      case OBSERVED -> this.stats.record(AdmissionStats.Result.SOURCE_OBSERVED);
+      case REFUSE -> this.stats.record(AdmissionStats.Result.SOURCE_REFUSED);
+      default -> { }
+    }
+    if (verdict != HandshakeHosts.Verdict.ADMIT && this.sourceWarned.compareAndSet(false, true)) {
+      LOGGER.warn("Attack mode: {} has no recent login from its network (attack-known-sources-only; "
+          + "{}; further ones are only counted, see btc_proxy_admission_total)",
+          LogAddress.mask(source), verdict == HandshakeHosts.Verdict.REFUSE
+              ? "connection closed" : "observe mode, connection admitted");
+    }
+    return verdict != HandshakeHosts.Verdict.REFUSE;
   }
 
   /** Counts a connection closed for being late with its handshake. */

@@ -17,6 +17,7 @@
 
 package com.btcvelocity.proxy.security;
 
+import java.net.InetAddress;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,6 +64,7 @@ public final class AttackMode {
   private final AdmissionStats stats;
   private final AtomicLong activeUntilMillis = new AtomicLong(NOT_ACTIVE);
   private final AtomicReference<Window> window;
+  private final KnownSources knownSources;
   private volatile AttackModeSettings settings = AttackModeSettings.OFF;
 
   /**
@@ -76,6 +78,45 @@ public final class AttackMode {
     this.clockMillis = clockMillis;
     this.stats = stats;
     this.window = new AtomicReference<>(new Window(clockMillis.getAsLong(), new AtomicInteger()));
+    this.knownSources = new KnownSources(clockMillis);
+  }
+
+  /**
+   * The network prefixes of recent successful logins, for loading and saving the snapshot.
+   *
+   * @return the set, owned by this attack mode
+   */
+  public KnownSources knownSources() {
+    return this.knownSources;
+  }
+
+  /**
+   * Remembers the network of a client that has just logged in, if the set is in use.
+   *
+   * @param source the client address, after PROXY protocol resolution when it is in use
+   */
+  public void recordLogin(final InetAddress source) {
+    final AttackModeSettings current = this.settings;
+    if (current.mode() != HandshakeHosts.Mode.OFF && current.knownSourcesOnly()) {
+      this.knownSources.record(source);
+    }
+  }
+
+  /**
+   * Judges the source of a new connection against the known networks.
+   *
+   * @param source the client address, after PROXY protocol resolution when it is in use
+   * @return {@code ADMIT} unless the mode is on and {@code attack-known-sources-only} is set and
+   *         the network has no recent login; then {@code REFUSE} in enforce mode, {@code OBSERVED}
+   *         in observe mode
+   */
+  public HandshakeHosts.Verdict checkSource(final InetAddress source) {
+    final AttackModeSettings current = this.settings;
+    if (!current.knownSourcesOnly() || !isActive() || this.knownSources.contains(source)) {
+      return HandshakeHosts.Verdict.ADMIT;
+    }
+    return current.mode() == HandshakeHosts.Mode.ENFORCE
+        ? HandshakeHosts.Verdict.REFUSE : HandshakeHosts.Verdict.OBSERVED;
   }
 
   /**
@@ -86,6 +127,7 @@ public final class AttackMode {
    */
   public void configure(final AttackModeSettings newSettings) {
     this.settings = newSettings;
+    this.knownSources.configure(newSettings.knownSourcesMax(), newSettings.knownSourcesTtlMillis());
     if (newSettings.mode() == HandshakeHosts.Mode.OFF) {
       this.activeUntilMillis.set(NOT_ACTIVE);
     }
@@ -122,7 +164,7 @@ public final class AttackMode {
     return switch (result) {
       case RATE_LIMITED, HANDSHAKE_TIMEOUT, HOST_REFUSED, CHANNEL_REFUSED -> true;
       case HOST_OBSERVED, DRAINING, PACKET_LIMIT, CHANNEL_OBSERVED, BACKEND_OBSERVED,
-          BACKEND_REFUSED, ATTACK_MODE_STARTED -> false;
+          BACKEND_REFUSED, ATTACK_MODE_STARTED, SOURCE_OBSERVED, SOURCE_REFUSED -> false;
     };
   }
 

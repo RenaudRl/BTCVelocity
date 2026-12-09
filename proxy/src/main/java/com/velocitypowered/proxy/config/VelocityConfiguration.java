@@ -594,6 +594,20 @@ public final class VelocityConfiguration implements ProxyConfig {
           + "count >= 1", advanced.attackConnectionRateLimit);
       valid = false;
     }
+    if (attackMode != null && attackMode != HandshakeHosts.Mode.OFF) {
+      if (advanced.attackKnownSourcesMax < 1 || advanced.attackKnownSourcesTtlHours < 1
+          || advanced.attackKnownSourcesSaveSeconds < 1) {
+        LOGGER.error("Invalid attack-known-sources-max {}, attack-known-sources-ttl-hours {} or "
+            + "attack-known-sources-save-seconds {}: each must be at least 1",
+            advanced.attackKnownSourcesMax, advanced.attackKnownSourcesTtlHours,
+            advanced.attackKnownSourcesSaveSeconds);
+        valid = false;
+      }
+      if (advanced.attackKnownSourcesFile.isBlank()) {
+        LOGGER.error("Invalid attack-known-sources-file: expected a file name");
+        valid = false;
+      }
+    }
     if (advanced.attackTriggerCount < 0) {
       LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count >= 1",
           advanced.attackTriggerCount);
@@ -1086,7 +1100,27 @@ public final class VelocityConfiguration implements ProxyConfig {
     return new AttackModeSettings(mode == null ? HandshakeHosts.Mode.OFF : mode,
         advanced.getAttackTriggerCount(), advanced.getAttackTriggerWindowSeconds() * 1_000L,
         advanced.getAttackDurationSeconds() * 1_000L, advanced.getAttackHandshakeTimeoutMs(),
-        advanced.getAttackLoginTimeoutMs(), advanced.getAttackConnectionRateLimit());
+        advanced.getAttackLoginTimeoutMs(), advanced.getAttackConnectionRateLimit(),
+        advanced.isAttackKnownSourcesOnly(), advanced.getAttackKnownSourcesMax(),
+        advanced.getAttackKnownSourcesTtlHours() * 3_600_000L);
+  }
+
+  /**
+   * Where the attack mode saves its known sources.
+   *
+   * @return the file name as written, relative to the proxy's directory unless absolute
+   */
+  public String getAttackKnownSourcesFile() {
+    return advanced.getAttackKnownSourcesFile();
+  }
+
+  /**
+   * How often the known sources are saved, when they changed.
+   *
+   * @return seconds between two saves
+   */
+  public int getAttackKnownSourcesSaveSeconds() {
+    return advanced.getAttackKnownSourcesSaveSeconds();
   }
 
   /**
@@ -2462,6 +2496,26 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private int attackConnectionRateLimit = 10;
 
+    /** While the attack mode tightens, only networks with a recent login may connect. */
+    @Expose
+    private boolean attackKnownSourcesOnly = false;
+
+    /** The most network prefixes the known-sources set holds. */
+    @Expose
+    private int attackKnownSourcesMax = 20000;
+
+    /** Hours a network prefix stays known after its last successful login. */
+    @Expose
+    private int attackKnownSourcesTtlHours = 168;
+
+    /** Where the set is saved, so that a restart during an attack does not lock everyone out. */
+    @Expose
+    private String attackKnownSourcesFile = "known-sources.txt";
+
+    /** Seconds between two saves of the set (only when it changed). */
+    @Expose
+    private int attackKnownSourcesSaveSeconds = 300;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2633,6 +2687,13 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.attackHandshakeTimeoutMs = config.getIntOrElse("attack-handshake-timeout-ms", 2000);
         this.attackLoginTimeoutMs = config.getIntOrElse("attack-login-timeout-ms", 10000);
         this.attackConnectionRateLimit = config.getIntOrElse("attack-connection-rate-limit", 10);
+        this.attackKnownSourcesOnly = config.getOrElse("attack-known-sources-only", false);
+        this.attackKnownSourcesMax = config.getIntOrElse("attack-known-sources-max", 20000);
+        this.attackKnownSourcesTtlHours = config.getIntOrElse("attack-known-sources-ttl-hours", 168);
+        this.attackKnownSourcesFile =
+            String.valueOf(config.getOrElse("attack-known-sources-file", "known-sources.txt"));
+        this.attackKnownSourcesSaveSeconds =
+            config.getIntOrElse("attack-known-sources-save-seconds", 300);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2766,6 +2827,26 @@ public final class VelocityConfiguration implements ProxyConfig {
       return attackConnectionRateLimit;
     }
 
+    public boolean isAttackKnownSourcesOnly() {
+      return attackKnownSourcesOnly;
+    }
+
+    public int getAttackKnownSourcesMax() {
+      return attackKnownSourcesMax;
+    }
+
+    public int getAttackKnownSourcesTtlHours() {
+      return attackKnownSourcesTtlHours;
+    }
+
+    public String getAttackKnownSourcesFile() {
+      return attackKnownSourcesFile;
+    }
+
+    public int getAttackKnownSourcesSaveSeconds() {
+      return attackKnownSourcesSaveSeconds;
+    }
+
     public int getConnectionRateLimit() {
       return connectionRateLimit;
     }
@@ -2879,6 +2960,9 @@ public final class VelocityConfiguration implements ProxyConfig {
           + ", attackHandshakeTimeoutMs=" + attackHandshakeTimeoutMs
           + ", attackLoginTimeoutMs=" + attackLoginTimeoutMs
           + ", attackConnectionRateLimit=" + attackConnectionRateLimit
+          + ", attackKnownSourcesOnly=" + attackKnownSourcesOnly
+          + ", attackKnownSourcesMax=" + attackKnownSourcesMax
+          + ", attackKnownSourcesTtlHours=" + attackKnownSourcesTtlHours
           + ", connectionRateLimit=" + connectionRateLimit
           + ", connectionRateWindowMs=" + connectionRateWindowMs
           + ", handshakeTimeoutMs=" + handshakeTimeoutMs

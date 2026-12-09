@@ -41,7 +41,8 @@ import org.junit.jupiter.api.io.TempDir;
 class AttackModeConfigTest {
 
   private static final AttackModeSettings SHIPPED = new AttackModeSettings(
-      HandshakeHosts.Mode.OBSERVE, 0, 10_000, 300_000, 2_000, 10_000, 10);
+      HandshakeHosts.Mode.OBSERVE, 0, 10_000, 300_000, 2_000, 10_000, 10, false, 20_000,
+      168L * 3_600_000);
 
   /**
    * Reads the shipped file with some lines replaced.
@@ -84,7 +85,9 @@ class AttackModeConfigTest {
     final VelocityConfiguration config = read(dir, "attack-mode = ", "attack-trigger-count = ",
         "attack-trigger-window-seconds = ", "attack-duration-seconds = ",
         "attack-handshake-timeout-ms = ", "attack-login-timeout-ms = ",
-        "attack-connection-rate-limit = ");
+        "attack-connection-rate-limit = ", "attack-known-sources-only = ",
+        "attack-known-sources-max = ", "attack-known-sources-ttl-hours = ",
+        "attack-known-sources-file = ", "attack-known-sources-save-seconds = ");
 
     assertTrue(config.validate());
     assertEquals(SHIPPED, config.getAttackModeSettings());
@@ -95,11 +98,13 @@ class AttackModeConfigTest {
     final VelocityConfiguration config = read(dir, "attack-mode = \"ENFORCE\"",
         "attack-trigger-count = 50", "attack-trigger-window-seconds = 30",
         "attack-duration-seconds = 600", "attack-handshake-timeout-ms = 1500",
-        "attack-login-timeout-ms = 8000", "attack-connection-rate-limit = 3");
+        "attack-login-timeout-ms = 8000", "attack-connection-rate-limit = 3",
+        "attack-known-sources-only = true", "attack-known-sources-max = 500",
+        "attack-known-sources-ttl-hours = 24");
 
     assertTrue(config.validate());
     assertEquals(new AttackModeSettings(HandshakeHosts.Mode.ENFORCE, 50, 30_000, 600_000, 1_500,
-        8_000, 3), config.getAttackModeSettings());
+        8_000, 3, true, 500, 24L * 3_600_000), config.getAttackModeSettings());
   }
 
   @Test
@@ -125,6 +130,24 @@ class AttackModeConfigTest {
     assertFalse(read(dir, "attack-handshake-timeout-ms = -1").validate());
     assertFalse(read(dir, "attack-login-timeout-ms = -1").validate());
     assertFalse(read(dir, "attack-connection-rate-limit = -1").validate());
+    assertFalse(read(dir, "attack-known-sources-max = 0").validate());
+    assertFalse(read(dir, "attack-known-sources-ttl-hours = 0").validate());
+    assertFalse(read(dir, "attack-known-sources-save-seconds = 0").validate());
+    assertFalse(read(dir, "attack-known-sources-file = \"\"").validate());
+    assertTrue(read(dir, "attack-mode = \"off\"", "attack-known-sources-max = 0").validate(),
+        "the set does not matter while the mode is off");
+  }
+
+  @Test
+  void theSnapshotFileAndItsIntervalAreRead(@TempDir final Path dir) throws IOException {
+    final VelocityConfiguration shipped = read(dir);
+    assertEquals("known-sources.txt", shipped.getAttackKnownSourcesFile());
+    assertEquals(300, shipped.getAttackKnownSourcesSaveSeconds());
+
+    final VelocityConfiguration custom = read(dir, "attack-known-sources-file = \"data/ks.txt\"",
+        "attack-known-sources-save-seconds = 30");
+    assertEquals("data/ks.txt", custom.getAttackKnownSourcesFile());
+    assertEquals(30, custom.getAttackKnownSourcesSaveSeconds());
   }
 
   @Test

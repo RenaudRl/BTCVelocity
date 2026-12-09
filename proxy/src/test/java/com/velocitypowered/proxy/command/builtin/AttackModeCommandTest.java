@@ -44,7 +44,7 @@ class AttackModeCommandTest {
   private final AttackMode attack = new AttackMode(() -> 0L, new AdmissionStats());
 
   private String run(final HandshakeHosts.Mode mode, final AttackModeCommand.Action action) {
-    attack.configure(new AttackModeSettings(mode, 0, 10_000, 90_000, 0, 0, 0));
+    attack.configure(new AttackModeSettings(mode, 0, 10_000, 90_000, 0, 0, 0, false, 1, 1));
     return run(action);
   }
 
@@ -106,7 +106,8 @@ class AttackModeCommandTest {
     attack.start();
     assertEquals("velocity.command.attackmode.status", run(AttackModeCommand.Action.STATUS));
 
-    attack.configure(new AttackModeSettings(HandshakeHosts.Mode.OBSERVE, 0, 10_000, 90_000, 0, 0, 0));
+    attack.configure(new AttackModeSettings(HandshakeHosts.Mode.OBSERVE, 0, 10_000, 90_000, 0, 0, 0,
+        false, 1, 1));
     attack.start();
     assertEquals("velocity.command.attackmode.status-observe",
         run(AttackModeCommand.Action.STATUS));

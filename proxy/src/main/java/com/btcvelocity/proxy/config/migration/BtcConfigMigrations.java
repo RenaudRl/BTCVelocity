@@ -362,6 +362,39 @@ public class BtcConfigMigrations {
             "advanced.attack-connection-rate-limit",
             10
         ),
+        migration(
+            "While the attack mode enforces, refuse every connection from a network that has had no successful\n"
+                + " login recently. The proxy keeps the /24 (IPv4) or /48 (IPv6) prefix of each client that finished\n"
+                + " a login, never the exact address, and the set only fills while this is true: turn it on well\n"
+                + " BEFORE the attack. Only the network is judged. A new player on a new network cannot join until\n"
+                + " the mode returns to normal. In observe mode the connections that would be refused are only\n"
+                + " counted (source_observed); enforced ones are counted as source_refused.",
+            "advanced.attack-known-sources-only",
+            false
+        ),
+        migration(
+            "The most prefixes the known-sources set holds. When it is full the oldest one is forgotten.",
+            "advanced.attack-known-sources-max",
+            20000
+        ),
+        migration(
+            "Hours a prefix stays known after its last successful login.",
+            "advanced.attack-known-sources-ttl-hours",
+            168
+        ),
+        migration(
+            "Where the known-sources set is saved (outside the Netty event loops) and read back at startup, so\n"
+                + " that a restart during an attack does not lock every player out. Prefixes and the time of their\n"
+                + " last login, nothing else. Relative to the proxy's directory.",
+            "advanced.attack-known-sources-file",
+            "known-sources.txt"
+        ),
+        migration(
+            "Seconds between two saves, made only if a login was seen since the last one. Also saved at\n"
+                + " shutdown. Read at startup.",
+            "advanced.attack-known-sources-save-seconds",
+            300
+        ),
 
         // [observability]
         migration(

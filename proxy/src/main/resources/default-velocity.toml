@@ -419,6 +419,30 @@ attack-login-timeout-ms = 10000
 # length of the attack. 0 keeps the usual limit as it is.
 attack-connection-rate-limit = 10
 
+# While "enforce" tightens, refuse every connection from a network that has had no successful login
+# recently ("known sources only"). The proxy keeps the /24 (IPv4) or /48 (IPv6) PREFIX of each client
+# that finished a login, never the exact address, and the set only fills while this is true: turn it
+# on well BEFORE the attack. Only the network is judged: an attacker in the same /24 as a player
+# passes. A new player on a new network cannot join until the mode returns to normal. In "observe"
+# the connections that would be refused are only counted (result "source_observed"); enforced ones
+# are counted as "source_refused".
+attack-known-sources-only = false
+
+# The most prefixes the set holds. When it is full the oldest one is forgotten.
+attack-known-sources-max = 20000
+
+# Hours a prefix stays known after its last successful login.
+attack-known-sources-ttl-hours = 168
+
+# Where the set is saved (outside the Netty event loops), and read back at startup, so that a restart
+# during an attack does not lock every player out. It lists prefixes and the time of their last
+# login, nothing else. Relative to the proxy's directory.
+attack-known-sources-file = "known-sources.txt"
+
+# Seconds between two saves, made only if a login was seen since the last one. Also saved at shutdown.
+# Read at startup.
+attack-known-sources-save-seconds = 300
+
 # Enables TCP fast open support on the proxy. Requires the proxy to run on Linux.
 tcp-fast-open = false
 

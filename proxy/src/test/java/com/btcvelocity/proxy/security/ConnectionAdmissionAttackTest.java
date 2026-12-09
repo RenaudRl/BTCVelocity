@@ -41,7 +41,7 @@ class ConnectionAdmissionAttackTest {
       final long usualHandshakeMs, final long attackHandshakeMs, final long attackLoginMs,
       final int attackLimit) {
     attack.configure(new AttackModeSettings(mode, 0, 10_000, DURATION, attackHandshakeMs,
-        attackLoginMs, attackLimit));
+        attackLoginMs, attackLimit, false, 1, 1));
     return new ConnectionAdmission(HandshakeHosts.of(HandshakeHosts.Mode.OFF, List.of(), List.of()),
         PluginChannels.of(HandshakeHosts.Mode.OFF, List.of()),
         BackendAddresses.of(HandshakeHosts.Mode.OFF, List.of()),
@@ -119,5 +119,44 @@ class ConnectionAdmissionAttackTest {
     assertEquals(10_000, admission.loginTimeoutMillis(30_000));
     assertEquals(4_000, admission.loginTimeoutMillis(4_000), "already tighter");
     assertEquals(10_000, admission.loginTimeoutMillis(0), "no usual deadline: the attack one");
+  }
+
+  private ConnectionAdmission knownSourcesOnly(final HandshakeHosts.Mode mode,
+      final String exempt) {
+    attack.configure(new AttackModeSettings(mode, 0, 10_000, DURATION, 0, 0, 0, true, 100, DURATION));
+    return new ConnectionAdmission(HandshakeHosts.of(HandshakeHosts.Mode.OFF, List.of(), List.of()),
+        PluginChannels.of(HandshakeHosts.Mode.OFF, List.of()),
+        BackendAddresses.of(HandshakeHosts.Mode.OFF, List.of()),
+        Ratelimiters.createWindowed(0, 1, 1), Ratelimiters.createWindowed(0, 1, 1),
+        TrustedProxies.parse(List.of(exempt)), 0, stats, attack);
+  }
+
+  @Test
+  void anUnknownNetworkIsRefusedAndCountedWhileTheModeEnforcesKnownSourcesOnly() {
+    final ConnectionAdmission admission =
+        knownSourcesOnly(HandshakeHosts.Mode.ENFORCE, "192.0.2.0/24");
+    attack.recordLogin(CLIENT);
+    final InetAddress stranger = InetAddress.ofLiteral("198.51.100.7");
+
+    assertTrue(admission.admitConnection(stranger), "normal times: everyone");
+    attack.start();
+
+    assertTrue(admission.admitConnection(InetAddress.ofLiteral("203.0.113.77")), "known network");
+    assertFalse(admission.admitConnection(stranger));
+    assertFalse(admission.admitConnection(stranger));
+    assertEquals(2, stats.count(AdmissionStats.Result.SOURCE_REFUSED));
+    assertEquals(0, stats.count(AdmissionStats.Result.RATE_LIMITED));
+    assertTrue(admission.admitConnection(InetAddress.ofLiteral("192.0.2.5")), "exempt source");
+  }
+
+  @Test
+  void observeModeAdmitsTheUnknownNetworkAndCountsIt() {
+    final ConnectionAdmission admission =
+        knownSourcesOnly(HandshakeHosts.Mode.OBSERVE, "192.0.2.0/24");
+    attack.start();
+
+    assertTrue(admission.admitConnection(InetAddress.ofLiteral("198.51.100.7")));
+    assertEquals(1, stats.count(AdmissionStats.Result.SOURCE_OBSERVED));
+    assertEquals(0, stats.count(AdmissionStats.Result.SOURCE_REFUSED));
   }
 }
