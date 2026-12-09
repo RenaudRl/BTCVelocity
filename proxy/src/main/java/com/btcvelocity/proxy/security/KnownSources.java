@@ -93,21 +93,24 @@ public final class KnownSources {
    * Remembers the network of a client that has just finished a login, or renews it.
    *
    * @param source the client address
+   * @return {@code true} if the prefix is now held (added or renewed), {@code false} if the set is
+   *         full of live prefixes and refused it
    */
-  public void record(final InetAddress source) {
+  public boolean record(final InetAddress source) {
     final String prefix = prefixOf(source);
     final long now = this.clockMillis.getAsLong();
     if (renew(prefix, now)) {
-      return;
+      return true;
     }
     synchronized (this.makeRoom) {
       // A full set only makes room from expired prefixes, never from live ones: otherwise logins
       // from many networks would push the real players out just before an attack.
       if (this.lastLogin.size() >= this.maxEntries && !dropExpired(now)) {
-        return;
+        return false;
       }
       this.lastLogin.put(prefix, now);
       this.changed.set(true);
+      return true;
     }
   }
 

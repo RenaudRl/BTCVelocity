@@ -18,64 +18,73 @@
 package com.btcvelocity.proxy.security;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
  * How many network prefixes one account may have put in the {@link KnownSources} within the time to
  * live: a single account that logs in from thousands of networks cannot fill the set with them.
  *
- * <p>Memory is bounded by the caller's {@code maxAccounts} (the size of the set: every account
- * counted here holds a live prefix there). Not meant for the event-loop hot path: it is called once
- * per recorded login, takes a short lock, and does no I/O.
+ * <p>Not meant for the event-loop hot path: it is called once per recorded login, takes a short
+ * lock, and does no I/O.
  */
 final class AccountPrefixLimit {
 
+  /** The table holds this many accounts per prefix the set can hold. */
+  static final int ACCOUNTS_PER_PREFIX = 4;
+
   private final LongSupplier clockMillis;
   // Account to its prefixes and the time each was last recorded; guarded by "this".
-  private final Map<UUID, Map<String, Long>> byAccount = new HashMap<>();
+  private final Map<UUID, Map<String, Long>> byAccount = new LinkedHashMap<>();
 
   AccountPrefixLimit(final LongSupplier clockMillis) {
     this.clockMillis = clockMillis;
   }
 
   /**
-   * Whether this account may have this prefix recorded, and counts it if so.
+   * Records a prefix for an account if the account is within its cap, by calling {@code store}.
+   * The account is charged only if {@code store} held the prefix, and the check and the charge are
+   * one step, so concurrent logins of the same account cannot both pass the cap.
    *
    * @param account the account that logged in
    * @param prefix the {@link KnownSources#prefixOf} of its address
    * @param maxPerAccount the most prefixes an account may hold
    * @param ttlMillis how long a prefix counts against the account
-   * @param maxAccounts the most accounts tracked
-   * @return {@code false} if the account already holds {@code maxPerAccount} other live prefixes
+   * @param maxPrefixes the size of the known-sources set, from which the size of this table follows
+   * @param store puts the prefix in the set; {@code false} if the set refused it
+   * @return {@code true} if the prefix was stored
    */
-  synchronized boolean allow(final UUID account, final String prefix, final int maxPerAccount,
-      final long ttlMillis, final int maxAccounts) {
+  synchronized boolean tryRecord(final UUID account, final String prefix, final int maxPerAccount,
+      final long ttlMillis, final int maxPrefixes, final BooleanSupplier store) {
     final long now = this.clockMillis.getAsLong();
-    final Map<String, Long> mine = this.byAccount.get(account);
-    if (mine == null) {
-      // shortcut: a full table is purged in O(n) at each new account; upgrade to a next-expiry
-      // bound like KnownSources#dropExpired if a flood of new accounts ever shows it.
-      if (this.byAccount.size() >= maxAccounts && !purge(now, ttlMillis, maxAccounts)) {
+    // Removed and put back below: the map keeps the least recently recorded account first.
+    final Map<String, Long> mine = this.byAccount.remove(account);
+    if (mine != null) {
+      mine.values().removeIf(last -> now - last >= ttlMillis);
+      if (!mine.containsKey(prefix) && mine.size() >= maxPerAccount) {
+        this.byAccount.put(account, mine);
         return false;
       }
-      this.byAccount.computeIfAbsent(account, key -> new HashMap<>()).put(prefix, now);
-      return true;
     }
-    mine.values().removeIf(last -> now - last >= ttlMillis);
-    if (!mine.containsKey(prefix) && mine.size() >= maxPerAccount) {
-      return false;
+    final boolean stored = store.getAsBoolean();
+    if (stored || mine != null) {
+      final Map<String, Long> charged = mine != null ? mine : new HashMap<>();
+      if (stored) {
+        charged.put(prefix, now);
+      }
+      this.byAccount.put(account, charged);
     }
-    mine.put(prefix, now);
-    return true;
-  }
-
-  private boolean purge(final long now, final long ttlMillis, final int maxAccounts) {
-    this.byAccount.values().removeIf(prefixes -> {
-      prefixes.values().removeIf(last -> now - last >= ttlMillis);
-      return prefixes.isEmpty();
-    });
-    return this.byAccount.size() < maxAccounts;
+    // A full table forgets its least recently recorded account rather than refusing a new one: a
+    // flood of throwaway accounts only frees the cap of the oldest, it never keeps a player out.
+    final long maxAccounts = (long) maxPrefixes * ACCOUNTS_PER_PREFIX;
+    while (this.byAccount.size() > maxAccounts) {
+      final var oldest = this.byAccount.keySet().iterator();
+      oldest.next();
+      oldest.remove();
+    }
+    return stored;
   }
 }

@@ -115,10 +115,10 @@ public final class AttackMode {
       // Frozen during an attack: a login may renew a known network, never add one.
       if (isActive()) {
         this.knownSources.renew(source);
-      } else if (this.accountLimit.allow(account, KnownSources.prefixOf(source),
-          current.knownSourcesMaxPerAccount(), current.knownSourcesTtlMillis(),
-          current.knownSourcesMax())) {
-        this.knownSources.record(source);
+      } else {
+        this.accountLimit.tryRecord(account, KnownSources.prefixOf(source),
+            current.knownSourcesMaxPerAccount(), current.knownSourcesTtlMillis(),
+            current.knownSourcesMax(), () -> this.knownSources.record(source));
       }
     }
   }
