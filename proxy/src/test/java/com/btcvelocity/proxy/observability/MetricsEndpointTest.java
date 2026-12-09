@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.btcvelocity.proxy.bridge.BridgeMetrics;
+import com.btcvelocity.proxy.cluster.ProxyDrain;
 import com.btcvelocity.proxy.security.AdmissionStats;
 import com.btcvelocity.proxy.security.AttackMode;
 import com.btcvelocity.proxy.security.HandshakeHosts;
@@ -36,8 +37,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 class MetricsEndpointTest {
@@ -51,7 +54,7 @@ class MetricsEndpointTest {
     final String body = ProxyMetrics.render(7, Map.of("lobby", 3L, "sur\"vival", 4L),
         Map.of("survival", 2),
         bridge.snapshot(), 9, 2, 3, 1,
-        Map.of(AdmissionStats.Result.HOST_OBSERVED, 5L), true,
+        Map.of(AdmissionStats.Result.HOST_OBSERVED, 5L), new ProxyDrain.Status(true, 12, 3),
         new AttackMode.Status(HandshakeHosts.Mode.ENFORCE, true, 42_000),
         List.of(new LoopWatchdog.Reading("worker-0", 1_500_000, 4)));
 
@@ -73,6 +76,8 @@ class MetricsEndpointTest {
       assertTrue(text.contains("btc_proxy_admission_total{result=\"host_observed\"} 5\n"), text);
       assertTrue(text.contains("# TYPE btc_proxy_admission_total counter\n"), text);
       assertTrue(text.contains("btc_proxy_draining 1\n"), text);
+      assertTrue(text.contains("btc_proxy_drain_transferred 3\n"), text);
+      assertTrue(text.contains("# TYPE btc_proxy_drain_transferred gauge\n"), text);
       assertTrue(text.contains("btc_proxy_attack_mode 2\n"), text);
       assertTrue(text.contains("# TYPE btc_proxy_attack_mode gauge\n"), text);
       assertTrue(text.contains("btc_proxy_cluster_duplicate_sessions_total 3\n"), text);
@@ -85,6 +90,27 @@ class MetricsEndpointTest {
       assertTrue(text.contains("btc_proxy_eventloop_pending_tasks{loop=\"worker-0\"} 4\n"), text);
       assertTrue(text.contains("jvm_memory_used_bytes{area=\"heap\"} "), text);
       assertTrue(text.contains("# TYPE btc_proxy_bridge_events_total counter\n"), text);
+    }
+  }
+
+  @Test
+  void everyAdmissionOutcomeIsASeriesAndEveryLineIsValidPrometheus() {
+    // A fresh AdmissionStats snapshot holds every outcome, as the scrape hands it over.
+    final String text = ProxyMetrics.render(0, Map.of(), Map.of(), new BridgeMetrics().snapshot(),
+        0, 0, 0, 0, new AdmissionStats().snapshot(), new ProxyDrain.Status(false, 0, 0),
+        new AttackMode.Status(HandshakeHosts.Mode.OFF, false, 0), List.of());
+
+    for (final AdmissionStats.Result result : AdmissionStats.Result.values()) {
+      assertTrue(text.contains("btc_proxy_admission_total{result=\""
+          + result.name().toLowerCase(Locale.ROOT) + "\"} 0\n"), result + "\n" + text);
+    }
+    assertTrue(text.contains("btc_proxy_draining 0\n"), text);
+    assertTrue(text.contains("btc_proxy_drain_transferred 0\n"), text);
+    assertTrue(text.contains("btc_proxy_attack_mode 0\n"), text);
+    final Pattern line = Pattern.compile(
+        "# (HELP|TYPE) [a-z_:][a-z0-9_:]* .+|[a-z_:][a-z0-9_:]*(\\{[a-z_]+=\"[^\"\\\\]*\"\\})? \\S+");
+    for (final String each : text.split("\n")) {
+      assertTrue(line.matcher(each).matches(), "not a Prometheus line: " + each);
     }
   }
 
