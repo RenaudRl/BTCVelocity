@@ -98,7 +98,12 @@ public final class AttackMode {
   public void recordLogin(final InetAddress source) {
     final AttackModeSettings current = this.settings;
     if (current.mode() != HandshakeHosts.Mode.OFF && current.knownSourcesOnly()) {
-      this.knownSources.record(source);
+      // Frozen during an attack: a login may renew a known network, never add one.
+      if (isActive()) {
+        this.knownSources.renew(source);
+      } else {
+        this.knownSources.record(source);
+      }
     }
   }
 

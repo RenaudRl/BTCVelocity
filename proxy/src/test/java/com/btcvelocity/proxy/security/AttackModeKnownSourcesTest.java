@@ -82,6 +82,25 @@ class AttackModeKnownSourcesTest {
   }
 
   @Test
+  void theSetIsFrozenWhileTheAttackIsOnButAKnownNetworkIsStillRenewed() {
+    final AttackMode attack = attack(HandshakeHosts.Mode.ENFORCE, true);
+    attack.recordLogin(KNOWN);
+    attack.start();
+
+    attack.recordLogin(STRANGER);
+    attack.recordLogin(SAME_NETWORK);
+
+    assertEquals(1, attack.knownSources().size(), "the stranger is not added");
+    assertEquals(Verdict.REFUSE, attack.checkSource(STRANGER), "its network is still unknown");
+    assertEquals(Verdict.ADMIT, attack.checkSource(KNOWN));
+
+    now.addAndGet(60_000);
+    attack.recordLogin(STRANGER);
+
+    assertEquals(2, attack.knownSources().size(), "added again once the attack is over");
+  }
+
+  @Test
   void theModeReturningToNormalLetsEveryoneInAgain() {
     final AttackMode attack = attack(HandshakeHosts.Mode.ENFORCE, true);
     attack.start();

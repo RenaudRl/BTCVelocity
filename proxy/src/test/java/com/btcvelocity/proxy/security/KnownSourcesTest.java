@@ -88,7 +88,7 @@ class KnownSourcesTest {
   }
 
   @Test
-  void theSetNeverHoldsMoreThanTheMaximumAndForgetsTheOldestFirst() {
+  void aFullSetOfLivePrefixesEvictsNothingAndRefusesTheNewOne() {
     configured(3);
     for (int i = 1; i <= 5; i++) {
       sources.record(ip("203.0." + i + ".1"));
@@ -96,10 +96,49 @@ class KnownSourcesTest {
     }
 
     assertEquals(3, sources.size());
-    assertFalse(sources.contains(ip("203.0.1.1")), "oldest forgotten");
-    assertFalse(sources.contains(ip("203.0.2.1")));
+    assertTrue(sources.contains(ip("203.0.1.1")), "the oldest live prefix is not evicted");
+    assertTrue(sources.contains(ip("203.0.2.1")));
     assertTrue(sources.contains(ip("203.0.3.1")));
-    assertTrue(sources.contains(ip("203.0.5.1")), "the newest is kept");
+    assertFalse(sources.contains(ip("203.0.4.1")), "refused: the set is full of live prefixes");
+    assertFalse(sources.contains(ip("203.0.5.1")));
+  }
+
+  @Test
+  void aRefusedPrefixFindsRoomOnceAnotherHasExpiredEvenIfOthersAreRenewed() {
+    configured(2);
+    sources.record(ip("203.0.1.1"));
+    now.addAndGet(10);
+    sources.record(ip("203.0.2.1"));
+    now.addAndGet(10);
+    sources.record(ip("203.0.3.1"));
+    assertFalse(sources.contains(ip("203.0.3.1")), "refused while both are alive");
+
+    now.addAndGet(TTL - 15);
+    sources.record(ip("203.0.1.200"));
+    sources.record(ip("203.0.4.1"));
+    assertFalse(sources.contains(ip("203.0.4.1")), "the renewed one is alive: still refused");
+
+    now.addAndGet(20);
+    sources.record(ip("203.0.3.1"));
+
+    assertFalse(sources.contains(ip("203.0.2.1")), "expired");
+    assertTrue(sources.contains(ip("203.0.1.1")));
+    assertTrue(sources.contains(ip("203.0.3.1")), "took the room of the expired one");
+    assertEquals(2, sources.size());
+  }
+
+  @Test
+  void renewingOnlyRefreshesAKnownPrefixAndNeverAddsOne() {
+    configured(10).record(ip("203.0.113.9"));
+    now.addAndGet(TTL - 1);
+
+    sources.renew(ip("203.0.113.30"));
+    sources.renew(ip("198.51.100.1"));
+    now.addAndGet(TTL - 1);
+
+    assertTrue(sources.contains(ip("203.0.113.9")), "renewed");
+    assertFalse(sources.contains(ip("198.51.100.1")), "unknown: not added");
+    assertEquals(1, sources.size());
   }
 
   @Test

@@ -60,6 +60,8 @@ public final class KnownSources {
   private final Object makeRoom = new Object();
   private volatile int maxEntries = 1;
   private volatile long ttlMillis = 1;
+  // Lower bound of the time the first prefix can expire; 0 = unknown, scan at the next need.
+  private volatile long nextExpiryMillis;
 
   /**
    * Creates an empty set.
@@ -80,6 +82,7 @@ public final class KnownSources {
   public void configure(final int newMaxEntries, final long newTtlMillis) {
     this.maxEntries = newMaxEntries;
     this.ttlMillis = newTtlMillis;
+    this.nextExpiryMillis = 0;
   }
 
   /**
@@ -90,22 +93,36 @@ public final class KnownSources {
   public void record(final InetAddress source) {
     final String prefix = prefixOf(source);
     final long now = this.clockMillis.getAsLong();
-    this.changed.set(true);
-    if (this.lastLogin.replace(prefix, now) != null) {
+    if (renew(prefix, now)) {
       return;
     }
     synchronized (this.makeRoom) {
-      if (this.lastLogin.size() >= this.maxEntries) {
-        dropExpired(now);
-      }
-      while (this.lastLogin.size() >= this.maxEntries && !this.lastLogin.isEmpty()) {
-        // A scan, but only for a NEW prefix in a full set: the size is capped, a login is rare
-        // next to a connection, and nothing here runs for a source already known.
-        this.lastLogin.entrySet().stream().min(Map.Entry.comparingByValue())
-            .ifPresent(oldest -> this.lastLogin.remove(oldest.getKey()));
+      // A full set only makes room from expired prefixes, never from live ones: otherwise logins
+      // from many networks would push the real players out just before an attack.
+      if (this.lastLogin.size() >= this.maxEntries && !dropExpired(now)) {
+        return;
       }
       this.lastLogin.put(prefix, now);
+      this.changed.set(true);
     }
+  }
+
+  /**
+   * Renews the time of a network that is already known; a new network is not added. Used while an
+   * attack is on, so that the set cannot be filled with the networks of the attacker.
+   *
+   * @param source the client address
+   */
+  public void renew(final InetAddress source) {
+    renew(prefixOf(source), this.clockMillis.getAsLong());
+  }
+
+  private boolean renew(final String prefix, final long now) {
+    if (this.lastLogin.replace(prefix, now) == null) {
+      return false;
+    }
+    this.changed.set(true);
+    return true;
   }
 
   /**
@@ -128,8 +145,31 @@ public final class KnownSources {
     return this.lastLogin.size();
   }
 
-  private void dropExpired(final long now) {
-    this.lastLogin.values().removeIf(last -> now - last >= this.ttlMillis);
+  /**
+   * Drops the expired prefixes of a full set, and tells whether a slot is free now. The scan is
+   * O(n), so it runs only once the oldest live prefix could have expired: renewals only push a time
+   * later, so until {@code nextExpiryMillis} nothing can be dropped and a flood of new prefixes
+   * costs a comparison each. Call with {@code makeRoom} held.
+   */
+  private boolean dropExpired(final long now) {
+    if (now < this.nextExpiryMillis) {
+      return false;
+    }
+    long oldestLive = Long.MAX_VALUE;
+    for (final Map.Entry<String, Long> entry : this.lastLogin.entrySet()) {
+      if (now - entry.getValue() >= this.ttlMillis) {
+        this.lastLogin.remove(entry.getKey(), entry.getValue());
+      } else {
+        oldestLive = Math.min(oldestLive, entry.getValue());
+      }
+    }
+    this.nextExpiryMillis = oldestLive == Long.MAX_VALUE ? 0 : oldestLive + this.ttlMillis;
+    final boolean freed = this.lastLogin.size() < this.maxEntries;
+    if (!freed) {
+      LOGGER.debug("Known sources full of live prefixes ({}): new ones are refused until one expires",
+          this.lastLogin.size());
+    }
+    return freed;
   }
 
   /**
@@ -198,6 +238,7 @@ public final class KnownSources {
           .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
           .limit(Math.max(0, this.maxEntries - this.lastLogin.size()))
           .forEach(entry -> this.lastLogin.merge(entry.getKey(), entry.getValue(), Math::max));
+      this.nextExpiryMillis = 0;
     }
     return Math.min(read.size(), this.maxEntries);
   }
