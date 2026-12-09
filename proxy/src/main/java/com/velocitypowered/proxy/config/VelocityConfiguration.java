@@ -29,6 +29,7 @@ import com.btcvelocity.proxy.config.migration.BtcConfigMigrations;
 import com.btcvelocity.proxy.observability.MetricsEndpoint;
 import com.btcvelocity.proxy.security.GeyserListenerAddress;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackModeSettings;
 import com.btcvelocity.proxy.security.BackendAddresses;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
@@ -571,6 +572,25 @@ public final class VelocityConfiguration implements ProxyConfig {
       valid = false;
     }
 
+    final HandshakeHosts.Mode attackMode = HandshakeHosts.Mode.parse(advanced.getAttackMode());
+    if (attackMode == null) {
+      LOGGER.error("Invalid attack-mode '{}': use off, observe or enforce", advanced.getAttackMode());
+      valid = false;
+    } else if (attackMode != HandshakeHosts.Mode.OFF && advanced.attackDurationSeconds < 1) {
+      LOGGER.error("Invalid attack-duration-seconds {}: expected at least 1",
+          advanced.attackDurationSeconds);
+      valid = false;
+    }
+    if (advanced.attackTriggerCount < 0) {
+      LOGGER.error("Invalid attack-trigger-count {}: use 0 for no automatic switch or a count >= 1",
+          advanced.attackTriggerCount);
+      valid = false;
+    } else if (advanced.attackTriggerCount > 0 && advanced.attackTriggerWindowSeconds < 1) {
+      LOGGER.error("Invalid attack-trigger-window-seconds {}: expected at least 1",
+          advanced.attackTriggerWindowSeconds);
+      valid = false;
+    }
+
     if (advanced.connectionRateLimit < 0) {
       LOGGER.error("Invalid connection-rate-limit {}: use 0 to disable or a count >= 1",
           advanced.connectionRateLimit);
@@ -1032,6 +1052,19 @@ public final class VelocityConfiguration implements ProxyConfig {
         Ratelimiters.createWindowed(advanced.getConnectionRateLimit(),
             advanced.getConnectionRateWindowMs(), MAX_RATE_LIMITED_SOURCES),
         advanced.getConnectionRateExemptNetworks(), advanced.getHandshakeTimeoutMs(), stats);
+  }
+
+  /**
+   * The attack mode keys. An unreadable mode reads as off ({@link #validate()} refuses it before it
+   * is used).
+   *
+   * @return the settings the attack mode is configured with
+   */
+  public AttackModeSettings getAttackModeSettings() {
+    final HandshakeHosts.Mode mode = HandshakeHosts.Mode.parse(advanced.getAttackMode());
+    return new AttackModeSettings(mode == null ? HandshakeHosts.Mode.OFF : mode,
+        advanced.getAttackTriggerCount(), advanced.getAttackTriggerWindowSeconds() * 1_000L,
+        advanced.getAttackDurationSeconds() * 1_000L);
   }
 
   /**
@@ -2380,6 +2413,21 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private List<String> backendAllowedNetworks = List.of();
 
+    /** Attack mode: off, observe or enforce. */
+    @Expose
+    private String attackMode = "observe";
+
+    /** Counted attack signs within the window that switch the attack mode on; 0 = never by itself. */
+    @Expose
+    private int attackTriggerCount = 0;
+
+    @Expose
+    private int attackTriggerWindowSeconds = 10;
+
+    /** Seconds the attack mode lasts after its last switch-on. */
+    @Expose
+    private int attackDurationSeconds = 300;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2544,6 +2592,10 @@ public final class VelocityConfiguration implements ProxyConfig {
         this.backendAddressFilter =
             String.valueOf(config.getOrElse("backend-address-filter", "observe"));
         this.backendAllowedNetworks = entriesOf(config.get("backend-allowed-networks"), List.of());
+        this.attackMode = String.valueOf(config.getOrElse("attack-mode", "observe"));
+        this.attackTriggerCount = config.getIntOrElse("attack-trigger-count", 0);
+        this.attackTriggerWindowSeconds = config.getIntOrElse("attack-trigger-window-seconds", 10);
+        this.attackDurationSeconds = config.getIntOrElse("attack-duration-seconds", 300);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2647,6 +2699,22 @@ public final class VelocityConfiguration implements ProxyConfig {
 
     public List<String> getBackendAllowedNetworks() {
       return backendAllowedNetworks;
+    }
+
+    public String getAttackMode() {
+      return attackMode;
+    }
+
+    public int getAttackTriggerCount() {
+      return attackTriggerCount;
+    }
+
+    public int getAttackTriggerWindowSeconds() {
+      return attackTriggerWindowSeconds;
+    }
+
+    public int getAttackDurationSeconds() {
+      return attackDurationSeconds;
     }
 
     public int getConnectionRateLimit() {
@@ -2755,6 +2823,10 @@ public final class VelocityConfiguration implements ProxyConfig {
           + ", readTimeout=" + readTimeout
           + ", proxyProtocol=" + proxyProtocol
           + ", handshakeHostFilter=" + handshakeHostFilter
+          + ", attackMode=" + attackMode
+          + ", attackTriggerCount=" + attackTriggerCount
+          + ", attackTriggerWindowSeconds=" + attackTriggerWindowSeconds
+          + ", attackDurationSeconds=" + attackDurationSeconds
           + ", connectionRateLimit=" + connectionRateLimit
           + ", connectionRateWindowMs=" + connectionRateWindowMs
           + ", handshakeTimeoutMs=" + handshakeTimeoutMs

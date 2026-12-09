@@ -19,6 +19,8 @@ package com.btcvelocity.proxy.observability;
 
 import com.btcvelocity.proxy.bridge.BridgeMetrics;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
 import java.util.List;
@@ -51,6 +53,7 @@ public final class ProxyMetrics {
    *                              when Redis is off)
    * @param admission pre-handshake admission counters, by outcome
    * @param draining whether this proxy refuses new logins and hands its players over
+   * @param attack the attack mode, to tell normal from attack observed or enforced
    * @param loops event loop readings (empty when the watchdog is off)
    * @return the exposition text
    */
@@ -60,7 +63,7 @@ public final class ProxyMetrics {
                               final long statusCacheHits, final long statusCacheMisses,
                               final long duplicateSessions, final long duplicateForcedCloses,
                               final Map<AdmissionStats.Result, Long> admission,
-                              final boolean draining,
+                              final boolean draining, final AttackMode.Status attack,
                               final List<LoopWatchdog.Reading> loops) {
     final StringBuilder out = new StringBuilder(2048);
 
@@ -109,6 +112,14 @@ public final class ProxyMetrics {
     header(out, "btc_proxy_draining", "gauge",
         "1 while this proxy is drained (new logins refused, players handed over), else 0.");
     out.append("btc_proxy_draining ").append(draining ? 1 : 0).append('\n');
+
+    header(out, "btc_proxy_attack_mode", "gauge",
+        "0 in normal times, 1 while attack mode is on but only observed (nothing tightened), 2 while "
+            + "it is on and tightening; the switches are btc_proxy_admission_total{result="
+            + "\"attack_mode_started\"}.");
+    out.append("btc_proxy_attack_mode ")
+        .append(!attack.active() ? 0 : attack.mode() == HandshakeHosts.Mode.ENFORCE ? 2 : 1)
+        .append('\n');
 
     header(out, "btc_proxy_eventloop_lag_seconds", "gauge",
         "Seconds the last task marker waited before each Netty event loop ran it (a marker still "

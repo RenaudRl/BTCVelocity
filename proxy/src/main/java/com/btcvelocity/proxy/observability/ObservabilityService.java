@@ -120,6 +120,7 @@ public final class ObservabilityService implements AutoCloseable {
         redis == null ? 0 : redis.getPlayerService().getDuplicateForcedCloses(),
         server.getAdmissionStats().snapshot(),
         server.getProxyDrain().isDraining(),
+        server.getAttackMode().status(),
         watchdog == null ? List.of() : watchdog.readings());
   }
 

@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.btcvelocity.proxy.bridge.BridgeMetrics;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -50,6 +52,7 @@ class MetricsEndpointTest {
         Map.of("survival", 2),
         bridge.snapshot(), 9, 2, 3, 1,
         Map.of(AdmissionStats.Result.HOST_OBSERVED, 5L), true,
+        new AttackMode.Status(HandshakeHosts.Mode.ENFORCE, true, 42_000),
         List.of(new LoopWatchdog.Reading("worker-0", 1_500_000, 4)));
 
     try (MetricsEndpoint endpoint = new MetricsEndpoint(
@@ -70,6 +73,8 @@ class MetricsEndpointTest {
       assertTrue(text.contains("btc_proxy_admission_total{result=\"host_observed\"} 5\n"), text);
       assertTrue(text.contains("# TYPE btc_proxy_admission_total counter\n"), text);
       assertTrue(text.contains("btc_proxy_draining 1\n"), text);
+      assertTrue(text.contains("btc_proxy_attack_mode 2\n"), text);
+      assertTrue(text.contains("# TYPE btc_proxy_attack_mode gauge\n"), text);
       assertTrue(text.contains("btc_proxy_cluster_duplicate_sessions_total 3\n"), text);
       assertTrue(text.contains("# TYPE btc_proxy_cluster_duplicate_sessions_total counter\n"), text);
       assertTrue(text.contains("btc_proxy_cluster_duplicate_forced_closes_total 1\n"), text);

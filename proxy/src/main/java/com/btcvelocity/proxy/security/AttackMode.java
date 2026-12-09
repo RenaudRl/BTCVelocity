@@ -1,0 +1,212 @@
+/*
+ * Copyright (C) 2018-2026 Velocity Contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.btcvelocity.proxy.security;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+/**
+ * The proxy's attack mode: a switch that the checks of the core read to tighten themselves while an
+ * attack lasts, and that returns to normal on its own.
+ *
+ * <p>It switches on when the events {@link AdmissionStats} already counts as signs of an attack
+ * ({@code rate_limited}, {@code handshake_timeout}, {@code host_refused}, {@code channel_refused})
+ * reach {@link AttackModeSettings#triggerCount()} within the window, or when an operator asks. It
+ * switches off {@link AttackModeSettings#durationMillis()} after the last switch-on: a wave that
+ * goes on renews it, the return needs a calm of that length. In {@code observe} mode the switch is
+ * logged and counted but {@link #isTightening()} stays {@code false}.
+ *
+ * <p>Owned by the server, like the counters, so a configuration reload keeps the state. Lock-free
+ * and thread-safe: it is fed from every Netty worker, and nothing here blocks.
+ */
+public final class AttackMode {
+
+  private static final Logger LOGGER = LogManager.getLogger(AttackMode.class);
+
+  private static final long NOT_ACTIVE = Long.MIN_VALUE;
+
+  /**
+   * What an operator or {@code /metrics} reads.
+   *
+   * @param mode the configured mode
+   * @param active whether the mode is switched on now
+   * @param remainingMillis time left before the automatic return, 0 when not active
+   */
+  public record Status(HandshakeHosts.Mode mode, boolean active, long remainingMillis) {
+  }
+
+  // Fixed window: a burst astride two windows counts at most twice the threshold apart. Upgrade to
+  // buckets only if that proves too coarse; the threshold is a rough signal, not an exact limit.
+  private record Window(long startMillis, AtomicInteger count) {
+  }
+
+  private final LongSupplier clockMillis;
+  private final AdmissionStats stats;
+  private final AtomicLong activeUntilMillis = new AtomicLong(NOT_ACTIVE);
+  private final AtomicReference<Window> window;
+  private volatile AttackModeSettings settings = AttackModeSettings.OFF;
+
+  /**
+   * Creates an attack mode that does nothing until {@link #configure} gives it a mode.
+   *
+   * @param clockMillis the time source, in milliseconds; injected so that tests control it
+   * @param stats where the switches are counted ({@link AdmissionStats.Result#ATTACK_MODE_STARTED});
+   *              feed {@link #onEvent} from it with {@link AdmissionStats#onRecord}
+   */
+  public AttackMode(final LongSupplier clockMillis, final AdmissionStats stats) {
+    this.clockMillis = clockMillis;
+    this.stats = stats;
+    this.window = new AtomicReference<>(new Window(clockMillis.getAsLong(), new AtomicInteger()));
+  }
+
+  /**
+   * Applies a configuration (at startup and on every reload). Switching the mode off ends an attack
+   * in progress at once; any other change keeps it, with the new values from now on.
+   *
+   * @param newSettings the validated keys
+   */
+  public void configure(final AttackModeSettings newSettings) {
+    this.settings = newSettings;
+    if (newSettings.mode() == HandshakeHosts.Mode.OFF) {
+      this.activeUntilMillis.set(NOT_ACTIVE);
+    }
+  }
+
+  /**
+   * Counts one outcome of the admission checks towards the threshold.
+   *
+   * @param result what {@link AdmissionStats} just recorded; anything that is not a sign of an
+   *               attack is ignored
+   */
+  public void onEvent(final AdmissionStats.Result result) {
+    if (!isAttackSign(result)) {
+      return;
+    }
+    final AttackModeSettings current = this.settings;
+    if (current.mode() == HandshakeHosts.Mode.OFF || current.triggerCount() <= 0) {
+      return;
+    }
+    final long now = this.clockMillis.getAsLong();
+    Window counting = this.window.get();
+    if (now - counting.startMillis() >= current.triggerWindowMillis()) {
+      final Window fresh = new Window(now, new AtomicInteger());
+      counting = this.window.compareAndSet(counting, fresh) ? fresh : this.window.get();
+    }
+    // Equality, not "at least": one switch (or renewal) per window, not one per event of a flood.
+    if (counting.count().incrementAndGet() == current.triggerCount()) {
+      switchOn(current, now, "%d events counted within %d s".formatted(
+          current.triggerCount(), current.triggerWindowMillis() / 1000));
+    }
+  }
+
+  private static boolean isAttackSign(final AdmissionStats.Result result) {
+    return switch (result) {
+      case RATE_LIMITED, HANDSHAKE_TIMEOUT, HOST_REFUSED, CHANNEL_REFUSED -> true;
+      case HOST_OBSERVED, DRAINING, PACKET_LIMIT, CHANNEL_OBSERVED, BACKEND_OBSERVED,
+          BACKEND_REFUSED, ATTACK_MODE_STARTED -> false;
+    };
+  }
+
+  /**
+   * Switches the mode on by command, or renews it. Lasts as long as an automatic switch.
+   *
+   * @return {@code false} if the configured mode is off, nothing changed
+   */
+  public boolean start() {
+    final AttackModeSettings current = this.settings;
+    if (current.mode() == HandshakeHosts.Mode.OFF) {
+      return false;
+    }
+    switchOn(current, this.clockMillis.getAsLong(), "asked by command");
+    return true;
+  }
+
+  private void switchOn(final AttackModeSettings current, final long now, final String cause) {
+    final long previous = this.activeUntilMillis.getAndSet(now + current.durationMillis());
+    if (previous != NOT_ACTIVE && now < previous) {
+      return;
+    }
+    this.stats.record(AdmissionStats.Result.ATTACK_MODE_STARTED);
+    if (current.mode() == HandshakeHosts.Mode.ENFORCE) {
+      LOGGER.warn("Attack mode ON for {} s ({}): the attack-* limits are tightened",
+          current.durationMillis() / 1000, cause);
+    } else {
+      LOGGER.warn("Attack mode ON for {} s ({}), observe mode: nothing is tightened, set "
+          + "attack-mode to \"enforce\" to tighten", current.durationMillis() / 1000, cause);
+    }
+  }
+
+  /**
+   * Returns to normal by command.
+   *
+   * @return {@code false} if the mode was not on
+   */
+  public boolean stop() {
+    final boolean wasActive = isActive();
+    this.activeUntilMillis.set(NOT_ACTIVE);
+    if (wasActive) {
+      LOGGER.info("Attack mode OFF (asked by command)");
+    }
+    return wasActive;
+  }
+
+  /**
+   * Whether the mode is on, enforced or only observed. A mode whose duration has run out is
+   * switched off here, on the first reader to notice.
+   *
+   * @return {@code true} while an attack is declared
+   */
+  public boolean isActive() {
+    final long until = this.activeUntilMillis.get();
+    if (until == NOT_ACTIVE || this.settings.mode() == HandshakeHosts.Mode.OFF) {
+      return false;
+    }
+    if (this.clockMillis.getAsLong() < until) {
+      return true;
+    }
+    if (this.activeUntilMillis.compareAndSet(until, NOT_ACTIVE)) {
+      LOGGER.info("Attack mode OFF: {} s without a renewal", this.settings.durationMillis() / 1000);
+    }
+    return false;
+  }
+
+  /**
+   * Whether the checks must use their attack values: the mode is on and {@code enforce}.
+   *
+   * @return {@code false} in observe mode, which only logs and counts
+   */
+  public boolean isTightening() {
+    return this.settings.mode() == HandshakeHosts.Mode.ENFORCE && isActive();
+  }
+
+  /**
+   * A reading for the command and {@code /metrics}.
+   *
+   * @return the state now
+   */
+  public Status status() {
+    final boolean active = isActive();
+    final long remaining = active
+        ? Math.max(0, this.activeUntilMillis.get() - this.clockMillis.getAsLong()) : 0;
+    return new Status(this.settings.mode(), active, remaining);
+  }
+}

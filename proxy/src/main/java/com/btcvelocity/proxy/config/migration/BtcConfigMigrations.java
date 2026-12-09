@@ -311,6 +311,37 @@ public class BtcConfigMigrations {
             "advanced.handshake-timeout-ms",
             0
         ),
+        migration(
+            "Attack mode: a switch that the connection checks read to tighten themselves while an attack\n"
+                + " lasts, and that returns to normal on its own. It switches on when the signs the proxy already\n"
+                + " counts (btc_proxy_admission_total: rate_limited, handshake_timeout, host_refused,\n"
+                + " channel_refused) reach attack-trigger-count within attack-trigger-window-seconds, or on\n"
+                + " /velocity attackmode on.\n"
+                + " \"off\" never switches; the command is refused. \"observe\" (default) switches, logs it and counts\n"
+                + " it (result attack_mode_started, gauge btc_proxy_attack_mode) and tightens NOTHING: run it\n"
+                + " first to calibrate the threshold. \"enforce\" switches and tightens.\n"
+                + " Those four signs only exist while their own filter or limit is on (connection-rate-limit,\n"
+                + " handshake-timeout-ms, handshake-host-filter and plugin-channel-filter in \"enforce\").",
+            "advanced.attack-mode",
+            "observe"
+        ),
+        migration(
+            "Signs that switch the attack mode on, within attack-trigger-window-seconds. 0 (default) = never\n"
+                + " by itself: only the command switches it on.",
+            "advanced.attack-trigger-count",
+            0
+        ),
+        migration(
+            "Window those signs are counted in, in seconds (fixed windows, not sliding).",
+            "advanced.attack-trigger-window-seconds",
+            10
+        ),
+        migration(
+            "Seconds the attack mode lasts after its last switch-on, then it returns to normal by itself.\n"
+                + " A wave that goes on renews it: the return needs a calm of that length.",
+            "advanced.attack-duration-seconds",
+            300
+        ),
 
         // [observability]
         migration(

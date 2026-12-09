@@ -20,6 +20,7 @@ package com.btcvelocity.proxy.security;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 
 /**
  * What the pre-handshake admission checks did since the proxy started, for {@code /metrics}.
@@ -48,10 +49,13 @@ public final class AdmissionStats {
     /** A backend registered at run time outside the allowed networks, seen in observe mode. */
     BACKEND_OBSERVED,
     /** A backend registered at run time outside the allowed networks, registration refused. */
-    BACKEND_REFUSED
+    BACKEND_REFUSED,
+    /** The attack mode switched from normal to on, by itself or by command (not its renewals). */
+    ATTACK_MODE_STARTED
   }
 
   private final Map<Result, LongAdder> counters = new EnumMap<>(Result.class);
+  private volatile Consumer<Result> listener = result -> { };
 
   /** Creates zeroed counters. */
   public AdmissionStats() {
@@ -67,6 +71,17 @@ public final class AdmissionStats {
    */
   public void record(final Result result) {
     counters.get(result).increment();
+    listener.accept(result);
+  }
+
+  /**
+   * Tells {@code listener} about every outcome counted from now on, on the thread that counted it:
+   * it must not block. There is one listener (the attack mode), a second call replaces it.
+   *
+   * @param listener what to call after each {@link #record}
+   */
+  public void onRecord(final Consumer<Result> listener) {
+    this.listener = listener;
   }
 
   /**

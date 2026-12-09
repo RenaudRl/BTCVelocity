@@ -57,6 +57,7 @@ import com.btcvelocity.proxy.queue.VelocityQueueManager;
 import com.btcvelocity.proxy.redis.VelocityRedis;
 import com.btcvelocity.proxy.redis.depot.player.PlayerEntry;
 import com.btcvelocity.proxy.security.AdmissionStats;
+import com.btcvelocity.proxy.security.AttackMode;
 import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.btcvelocity.proxy.storage.PostgresConfiguration;
@@ -256,6 +257,9 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   private @MonotonicNonNull Ratelimiter<InetAddress> ipAttemptLimiter;
 
   private final AdmissionStats admissionStats = new AdmissionStats();
+
+  /** Inert until the configuration is read; fed by the counters of {@link #admissionStats}. */
+  private final AttackMode attackMode = new AttackMode(System::currentTimeMillis, admissionStats);
 
   private final ClientChannelHooks clientChannelHooks = new ClientChannelHooks();
 
@@ -699,6 +703,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     translationRegistryManager.registerTranslations();
 
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(configuration.getLoginRatelimit());
+    attackMode.configure(configuration.getAttackModeSettings());
+    admissionStats.onRecord(attackMode::onEvent);
     connectionAdmission = configuration.createConnectionAdmission(admissionStats);
     commandRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getCommandRatelimit());
     tabCompleteRateLimiter = Ratelimiters.createWithMilliseconds(configuration.getTabCompleteRatelimit());
@@ -941,6 +947,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
     commandManager.setAnnounceProxyCommands(newConfiguration.isAnnounceProxyCommands());
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
+    attackMode.configure(newConfiguration.getAttackModeSettings());
     connectionAdmission = newConfiguration.createConnectionAdmission(admissionStats);
     this.configuration = newConfiguration;
     eventManager.fireAndForget(new ProxyReloadEvent());
@@ -1469,6 +1476,16 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
   public AdmissionStats getAdmissionStats() {
     return admissionStats;
+  }
+
+  /**
+   * The attack mode of this proxy: owned here, not by a plugin, so that the core can tighten its
+   * own deadlines and limits, and so that a configuration reload keeps its state.
+   *
+   * @return the attack mode, normal until the thresholds are reached or a command switches it on
+   */
+  public AttackMode getAttackMode() {
+    return attackMode;
   }
 
   public @MonotonicNonNull Ratelimiter<UUID> getCommandRateLimiter() {

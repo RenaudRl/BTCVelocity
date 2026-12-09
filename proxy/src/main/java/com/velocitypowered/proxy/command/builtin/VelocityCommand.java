@@ -89,6 +89,7 @@ import org.apache.logging.log4j.Logger;
  *
  * <p>This command provides access to administrative utilities such as:</p>
  * <ul>
+ *   <li>{@code /velocity attackmode [on|off|status]} - Tightens the connection checks during an attack</li>
  *   <li>{@code /velocity drain [start|cancel|status]} - Drains this proxy before a restart</li>
  *   <li>{@code /velocity dump} - Creates a diagnostic dump</li>
  *   <li>{@code /velocity heap} - Triggers a heap dump</li>
@@ -197,8 +198,22 @@ public class VelocityCommand implements BuiltinCommand {
                     .executes(new DrainCommand(server, DrainCommand.Action.STATUS)))
             .build();
 
+    // A bare "attackmode" only reports: switching it on takes the explicit "on".
+    LiteralCommandNode<CommandSource> attackMode = BrigadierCommand
+            .literalArgumentBuilder("attackmode")
+            .requires(source -> source.getPermissionValue("velocity.command.attackmode") == Tristate.TRUE)
+            .executes(new AttackModeCommand(server, AttackModeCommand.Action.STATUS))
+            .then(BrigadierCommand.literalArgumentBuilder("on")
+                    .executes(new AttackModeCommand(server, AttackModeCommand.Action.ON)))
+            .then(BrigadierCommand.literalArgumentBuilder("off")
+                    .executes(new AttackModeCommand(server, AttackModeCommand.Action.OFF)))
+            .then(BrigadierCommand.literalArgumentBuilder("status")
+                    .executes(new AttackModeCommand(server, AttackModeCommand.Action.STATUS)))
+            .build();
+
     List<LiteralCommandNode<CommandSource>> commands = List
-            .of(dump, heap, info, plugins, reload.build(), sudo, uptime.build(), configcheck, drain);
+            .of(dump, heap, info, plugins, reload.build(), sudo, uptime.build(), configcheck, drain,
+                    attackMode);
     return new BrigadierCommand(
             commands.stream()
                     .reduce(
