@@ -564,6 +564,12 @@ public final class VelocityConfiguration implements ProxyConfig {
       LOGGER.error("Invalid backend-address-filter '{}': use off, observe or enforce",
           advanced.getBackendAddressFilter());
       valid = false;
+    } else if (backendMode == HandshakeHosts.Mode.ENFORCE
+        && advanced.getBackendAllowedNetworks().isEmpty()) {
+      // An empty list accepts every address: enforce would look active and filter nothing.
+      LOGGER.error("backend-address-filter is 'enforce' but backend-allowed-networks is empty: it "
+          + "would filter nothing. List your backend networks (for example [\"127.0.0.1/32\"]).");
+      valid = false;
     } else if (backendMode != HandshakeHosts.Mode.OFF && advanced.getBackendAllowedNetworks().isEmpty()) {
       LOGGER.warn("backend-allowed-networks is empty: every backend registered at run time (for "
           + "example by CloudNet) is accepted whatever its address. List your backend networks.");

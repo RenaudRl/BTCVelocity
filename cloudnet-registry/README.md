@@ -23,7 +23,8 @@ L'enregistrement passe par `ProxyServer#registerServer`, que le proxy juge contr
 (`off` / `observe` par défaut / `enforce`) de `velocity.toml`. Refusé, le service n'est pas enregistré,
 un avertissement est journalisé une fois par service et le compteur `backend_refused` de
 `btc_proxy_admission_total` monte ; la mise à jour suivante du service retente. Liste vide (défaut) :
-tout est accepté, avec un avertissement au démarrage.
+tout est accepté, avec un avertissement au démarrage (`enforce` avec une liste vide est refusé au
+démarrage : il ne filtrerait rien).
 
 ## Ce qu'il ne fait pas, délibérément
 

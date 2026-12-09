@@ -273,14 +273,15 @@ public class BtcConfigMigrations {
                 + " (btc_proxy_admission_total, result backend_observed) and logs each backend once. \"enforce\"\n"
                 + " refuses the registration (the plugin gets an IllegalArgumentException) and counts it\n"
                 + " (backend_refused). The address must be a literal: a host name is never looked up and counts as\n"
-                + " outside. Only registrations made after a (re)load are judged.",
+                + " outside. Enforce is refused at startup if backend-allowed-networks is empty. Only registrations\n"
+                + " made after a (re)load are judged.",
             "advanced.backend-address-filter",
             "observe"
         ),
         migration(
             "Networks the backends may live in (address or CIDR, never a host name; at most /8 for IPv4), for\n"
-                + " example [\"10.20.0.0/16\"]. EMPTY (default) accepts every address whatever the filter says, as the\n"
-                + " proxy did before this key existed: a warning at startup says so while the filter is not \"off\".",
+                + " example [\"10.20.0.0/16\"]. EMPTY (default) accepts every address, as the proxy did before this\n"
+                + " key existed: a warning at startup says so in \"observe\", and \"enforce\" is refused at startup.",
             "advanced.backend-allowed-networks",
             List.of()
         ),

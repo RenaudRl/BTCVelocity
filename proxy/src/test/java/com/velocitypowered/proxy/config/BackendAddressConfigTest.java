@@ -92,13 +92,11 @@ class BackendAddressConfigTest {
   }
 
   @Test
-  void enforceWithAnEmptyListStillStartsAndAdmitsEverything(@TempDir final Path dir)
-      throws IOException {
-    final VelocityConfiguration config =
-        read(dir, "backend-address-filter = \"enforce\"", NO_NETWORKS);
-
-    assertTrue(config.validate());
-    assertEquals(HandshakeHosts.Verdict.ADMIT, config.getBackendAddresses().check(OUTSIDE));
+  void enforceWithAnEmptyListIsRefusedButObserveIsNot(@TempDir final Path dir) throws IOException {
+    assertFalse(read(dir, "backend-address-filter = \"enforce\"", NO_NETWORKS).validate());
+    assertTrue(read(dir, OBSERVE, NO_NETWORKS).validate());
+    assertTrue(read(dir, "backend-address-filter = \"enforce\"",
+        "backend-allowed-networks = [\"127.0.0.1/32\"]").validate());
   }
 
   @Test

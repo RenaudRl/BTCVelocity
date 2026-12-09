@@ -349,14 +349,14 @@ plugin-channel-allowed = ["minecraft:*", "floodgate:*", "geyser:*"]
 #             "backend_observed") and logs each backend once (default).
 #   "enforce" refuses the registration (the plugin gets an IllegalArgumentException) and counts it
 #             ("backend_refused"). The address must be a literal: a host name is never looked up here
-#             and counts as outside.
+#             and counts as outside. Refused at startup if backend-allowed-networks is empty.
 # Only registrations made after a (re)load are judged, a server already registered stays.
 backend-address-filter = "observe"
 
 # Networks the backends may live in (address or CIDR, never a host name; at most /8 for IPv4), for
-# example your private network: ["10.20.0.0/16"]. EMPTY (the default) accepts every address whatever
-# the filter says, which is how the proxy behaved before this key existed: a warning at startup says
-# so while the filter is not "off".
+# example your private network: ["10.20.0.0/16"]. EMPTY (the default) accepts every address, which is
+# how the proxy behaved before this key existed: a warning at startup says so in "observe", and
+# "enforce" is refused at startup.
 backend-allowed-networks = []
 
 # New connections a single source may open per connection-rate-window-ms, status pings included,
