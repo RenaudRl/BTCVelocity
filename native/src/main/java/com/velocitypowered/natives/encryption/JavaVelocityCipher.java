@@ -21,6 +21,7 @@ import com.google.common.base.Preconditions;
 import com.velocitypowered.natives.util.BufferPreference;
 import io.netty.buffer.ByteBuf;
 import java.security.GeneralSecurityException;
+import java.util.Objects;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.ShortBufferException;
@@ -29,57 +30,36 @@ import javax.crypto.spec.IvParameterSpec;
 /**
  * Implements AES-CFB8 encryption/decryption using {@link Cipher}.
  */
-public final class JavaVelocityCipher implements VelocityCipher {
+public class JavaVelocityCipher implements VelocityCipher {
 
-  /**
-   * A {@link VelocityCipherFactory} for creating {@link JavaVelocityCipher} instances.
-   *
-   * <p>This factory provides instances configured for either encryption or decryption
-   * using AES/CFB8 with no padding, based on the given {@link SecretKey}.</p>
-   */
   public static final VelocityCipherFactory FACTORY = new VelocityCipherFactory() {
-
     @Override
-    public VelocityCipher forEncryption(final SecretKey key) throws GeneralSecurityException {
-      return new JavaVelocityCipher(true, key);
+    public VelocityCipher forEncryption(SecretKey key, byte[] iv) throws GeneralSecurityException {
+      return new JavaVelocityCipher(true, key, iv);
     }
 
     @Override
-    public VelocityCipher forDecryption(final SecretKey key) throws GeneralSecurityException {
-      return new JavaVelocityCipher(false, key);
+    public VelocityCipher forDecryption(SecretKey key, byte[] iv) throws GeneralSecurityException {
+      return new JavaVelocityCipher(false, key, iv);
     }
   };
 
-  /**
-   * The internal Java {@link Cipher} instance used for encryption or decryption.
-   */
   private final Cipher cipher;
-
-  /**
-   * Whether this cipher instance has been disposed.
-   */
   private boolean disposed = false;
 
-  private JavaVelocityCipher(final boolean encrypt, final SecretKey key) throws GeneralSecurityException {
+  private JavaVelocityCipher(boolean encrypt, SecretKey key, byte[] iv)
+      throws GeneralSecurityException {
+    Objects.requireNonNull(iv, "iv");
+    if (iv.length != VelocityCipherFactory.IV_LENGTH) {
+      throw new IllegalArgumentException("IV not " + VelocityCipherFactory.IV_LENGTH + " bytes");
+    }
     this.cipher = Cipher.getInstance("AES/CFB8/NoPadding");
-    // But you're saying, *why* are we using the key as the IV?
-    // After all, reusing the key as
-    // the IV defeats the entire point - we might as well just initialize it to all zeroes.
-    //
-    // You can blame Mojang.
-    // For the record, we also don't consider the Minecraft protocol
-    // encryption scheme to be secure, and it has reached the point where any serious cryptographic
-    // protocol needs a refresh.
-    // There are multiple obvious weaknesses, and this is far from the
-    // most serious.
-    //
-    // If you are using Minecraft in a security-sensitive application, *I don't know what to say.*
     this.cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, key,
-        new IvParameterSpec(key.getEncoded()));
+        new IvParameterSpec(iv));
   }
 
   @Override
-  public void process(final ByteBuf source) {
+  public void process(ByteBuf source) {
     ensureNotDisposed();
     Preconditions.checkArgument(source.hasArray(), "No source array");
 
@@ -90,7 +70,7 @@ public final class JavaVelocityCipher implements VelocityCipher {
       cipher.update(source.array(), baseOffset, inBytes, source.array(), baseOffset);
     } catch (ShortBufferException ex) {
       /* This _really_ shouldn't happen - AES CFB8 will work in place.
-         If you run into this, that means that for whatever reason, the Java Runtime has determined
+         If you run into this, that means that for whatever reason the Java Runtime has determined
          that the output buffer needs more bytes than the input buffer. When we are working with
          AES-CFB8, the output size is equal to the input size. See the problem? */
       throw new AssertionError("Cipher update did not operate in place and requested a larger "

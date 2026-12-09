@@ -21,47 +21,35 @@ import com.google.common.base.Preconditions;
 import com.velocitypowered.natives.util.BufferPreference;
 import io.netty.buffer.ByteBuf;
 import java.security.GeneralSecurityException;
+import java.util.Objects;
 import javax.crypto.SecretKey;
 
 /**
  * Implements AES-CFB8 encryption/decryption using a native library.
  */
-public final class NativeVelocityCipher implements VelocityCipher {
+public class NativeVelocityCipher implements VelocityCipher {
 
-  /**
-   * A {@link VelocityCipherFactory} for creating {@link NativeVelocityCipher} instances.
-   *
-   * <p>This factory uses a native OpenSSL-backed implementation of AES/CFB8 encryption and decryption.</p>
-   */
   public static final VelocityCipherFactory FACTORY = new VelocityCipherFactory() {
-
     @Override
-    public VelocityCipher forEncryption(final SecretKey key) throws GeneralSecurityException {
-      return new NativeVelocityCipher(true, key);
+    public VelocityCipher forEncryption(SecretKey key, byte[] iv) throws GeneralSecurityException {
+      return new NativeVelocityCipher(true, key, iv);
     }
 
     @Override
-    public VelocityCipher forDecryption(final SecretKey key) throws GeneralSecurityException {
-      return new NativeVelocityCipher(false, key);
+    public VelocityCipher forDecryption(SecretKey key, byte[] iv) throws GeneralSecurityException {
+      return new NativeVelocityCipher(false, key, iv);
     }
   };
-
-  /**
-   * The native context pointer returned by the OpenSSL implementation.
-   */
   private final long ctx;
-
-  /**
-   * Whether this cipher instance has been disposed.
-   */
   private boolean disposed = false;
 
-  private NativeVelocityCipher(final boolean encrypt, final SecretKey key) throws GeneralSecurityException {
-    this.ctx = OpenSslCipherImpl.init(key.getEncoded(), encrypt);
+  private NativeVelocityCipher(boolean encrypt, SecretKey key, byte[] iv)
+      throws GeneralSecurityException {
+    this.ctx = OpenSslCipherImpl.init(key.getEncoded(), Objects.requireNonNull(iv, "iv"), encrypt);
   }
 
   @Override
-  public void process(final ByteBuf source) {
+  public void process(ByteBuf source) {
     ensureNotDisposed();
 
     long base = source.memoryAddress() + source.readerIndex();
@@ -75,7 +63,6 @@ public final class NativeVelocityCipher implements VelocityCipher {
     if (!disposed) {
       OpenSslCipherImpl.free(ctx);
     }
-
     disposed = true;
   }
 
