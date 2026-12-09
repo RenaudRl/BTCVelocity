@@ -17,9 +17,13 @@
 
 package com.btcvelocity.proxy.security;
 
+import io.netty.channel.Channel;
+import io.netty.util.concurrent.ScheduledFuture;
 import java.net.InetAddress;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -71,6 +75,7 @@ public final class AttackMode {
   private final AtomicLong activeUntilMillis = new AtomicLong(NOT_ACTIVE);
   private final AtomicReference<Window> window;
   private final KnownSources knownSources;
+  private final AccountPrefixLimit accountLimit;
   private volatile AttackModeSettings settings = AttackModeSettings.OFF;
 
   /**
@@ -86,6 +91,7 @@ public final class AttackMode {
     this.window = new AtomicReference<>(
         new Window(clockMillis.getAsLong(), ConcurrentHashMap.newKeySet(), new AtomicInteger()));
     this.knownSources = new KnownSources(clockMillis);
+    this.accountLimit = new AccountPrefixLimit(clockMillis);
   }
 
   /**
@@ -100,18 +106,49 @@ public final class AttackMode {
   /**
    * Remembers the network of a client that has just logged in, if the set is in use.
    *
+   * @param account the account that logged in
    * @param source the client address, after PROXY protocol resolution when it is in use
    */
-  public void recordLogin(final InetAddress source) {
+  public void recordLogin(final UUID account, final InetAddress source) {
     final AttackModeSettings current = this.settings;
     if (current.mode() != HandshakeHosts.Mode.OFF && current.knownSourcesOnly()) {
       // Frozen during an attack: a login may renew a known network, never add one.
       if (isActive()) {
         this.knownSources.renew(source);
-      } else {
+      } else if (this.accountLimit.allow(account, KnownSources.prefixOf(source),
+          current.knownSourcesMaxPerAccount(), current.knownSourcesTtlMillis(),
+          current.knownSourcesMax())) {
         this.knownSources.record(source);
       }
     }
+  }
+
+  /**
+   * Remembers the network of a client that has just logged in, once it has stayed connected for
+   * {@link AttackModeSettings#knownSourcesMinPlayMillis()}: a login alone proves nothing, one
+   * account can log in and out from any number of networks. Nothing is scheduled if the set is not
+   * in use, or if the client leaves first.
+   *
+   * @param account the account that logged in
+   * @param source the client address
+   * @param channel the client's connection; the wait runs on its event loop and ends with it
+   */
+  public void recordLoginAfterPlay(final UUID account, final InetAddress source,
+      final Channel channel) {
+    final AttackModeSettings current = this.settings;
+    if (current.mode() == HandshakeHosts.Mode.OFF || !current.knownSourcesOnly()) {
+      return;
+    }
+    if (current.knownSourcesMinPlayMillis() <= 0) {
+      recordLogin(account, source);
+      return;
+    }
+    final ScheduledFuture<?> wait = channel.eventLoop().schedule(() -> {
+      if (channel.isActive()) {
+        recordLogin(account, source);
+      }
+    }, current.knownSourcesMinPlayMillis(), TimeUnit.MILLISECONDS);
+    channel.closeFuture().addListener(closed -> wait.cancel(false));
   }
 
   /**

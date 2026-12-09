@@ -38,14 +38,19 @@ package com.btcvelocity.proxy.security;
  *                         {@code true} (and the mode is not off)
  * @param knownSourcesMax the most prefixes the set holds
  * @param knownSourcesTtlMillis how long a prefix stays known after its last successful login
+ * @param knownSourcesMinPlayMillis how long a player must stay connected after the login before its
+ *                                  network is recorded; 0 = recorded at the login
+ * @param knownSourcesMaxPerAccount the most networks one account may have recorded within the time
+ *                                  to live
  */
 public record AttackModeSettings(HandshakeHosts.Mode mode, int triggerCount,
                                  long triggerWindowMillis, long durationMillis,
                                  long handshakeTimeoutMillis, long loginTimeoutMillis,
                                  int connectionRateLimit, boolean knownSourcesOnly,
-                                 int knownSourcesMax, long knownSourcesTtlMillis) {
+                                 int knownSourcesMax, long knownSourcesTtlMillis,
+                                 long knownSourcesMinPlayMillis, int knownSourcesMaxPerAccount) {
 
   /** Attack mode switched off in the configuration: nothing ever happens. */
   public static final AttackModeSettings OFF =
-      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1, 0, 0, 0, false, 1, 1);
+      new AttackModeSettings(HandshakeHosts.Mode.OFF, 0, 1, 1, 0, 0, 0, false, 1, 1, 0, 1);
 }

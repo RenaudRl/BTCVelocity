@@ -447,6 +447,16 @@ attack-known-sources-file = "known-sources.txt"
 # Read at startup.
 attack-known-sources-save-seconds = 300
 
+# A player's network is only recorded once the player has stayed connected this many seconds after
+# the login (not at the login itself): otherwise a single account could fill the set with the networks
+# of an attacker just by logging in and out. 0 = recorded at the login.
+attack-known-source-min-play-seconds = 300
+
+# The most networks one account (UUID) may have recorded within attack-known-sources-ttl-hours: a
+# single account logging in from thousands of networks cannot poison the set. A player who uses more
+# networks than that (home, school, mobile, VPN) is only judged by the first ones.
+attack-known-source-max-per-account = 3
+
 # Enables TCP fast open support on the proxy. Requires the proxy to run on Linux.
 tcp-fast-open = false
 

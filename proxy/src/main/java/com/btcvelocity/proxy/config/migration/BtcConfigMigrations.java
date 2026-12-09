@@ -401,6 +401,20 @@ public class BtcConfigMigrations {
             "advanced.attack-known-sources-save-seconds",
             300
         ),
+        migration(
+            "A player's network is only recorded once the player has stayed connected this many seconds after\n"
+                + " the login (not at the login itself): otherwise a single account could fill the set with the\n"
+                + " networks of an attacker just by logging in and out. 0 = recorded at the login.",
+            "advanced.attack-known-source-min-play-seconds",
+            300
+        ),
+        migration(
+            "The most networks one account (UUID) may have recorded within attack-known-sources-ttl-hours: a\n"
+                + " single account logging in from thousands of networks cannot poison the set. A player who uses\n"
+                + " more networks than that (home, school, mobile, VPN) is only judged by the first ones.",
+            "advanced.attack-known-source-max-per-account",
+            3
+        ),
 
         // [observability]
         migration(

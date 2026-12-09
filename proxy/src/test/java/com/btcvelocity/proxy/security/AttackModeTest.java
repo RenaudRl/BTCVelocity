@@ -41,7 +41,7 @@ class AttackModeTest {
   private final AttackMode attack = new AttackMode(now::get, stats);
 
   private AttackMode configured(final HandshakeHosts.Mode mode, final int trigger) {
-    attack.configure(new AttackModeSettings(mode, trigger, WINDOW, DURATION, 0, 0, 0, false, 1, 1));
+    attack.configure(new AttackModeSettings(mode, trigger, WINDOW, DURATION, 0, 0, 0, false, 1, 1, 0, 1));
     stats.onRecord(attack::onEvent);
     return attack;
   }

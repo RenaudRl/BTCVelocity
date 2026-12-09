@@ -42,7 +42,7 @@ class AttackModeConfigTest {
 
   private static final AttackModeSettings SHIPPED = new AttackModeSettings(
       HandshakeHosts.Mode.OBSERVE, 0, 10_000, 300_000, 2_000, 10_000, 10, false, 20_000,
-      168L * 3_600_000);
+      168L * 3_600_000, 300_000, 3);
 
   /**
    * Reads the shipped file with some lines replaced.
@@ -87,7 +87,8 @@ class AttackModeConfigTest {
         "attack-handshake-timeout-ms = ", "attack-login-timeout-ms = ",
         "attack-connection-rate-limit = ", "attack-known-sources-only = ",
         "attack-known-sources-max = ", "attack-known-sources-ttl-hours = ",
-        "attack-known-sources-file = ", "attack-known-sources-save-seconds = ");
+        "attack-known-sources-file = ", "attack-known-sources-save-seconds = ",
+        "attack-known-source-min-play-seconds = ", "attack-known-source-max-per-account = ");
 
     assertTrue(config.validate());
     assertEquals(SHIPPED, config.getAttackModeSettings());
@@ -100,11 +101,12 @@ class AttackModeConfigTest {
         "attack-duration-seconds = 600", "attack-handshake-timeout-ms = 1500",
         "attack-login-timeout-ms = 8000", "attack-connection-rate-limit = 3",
         "attack-known-sources-only = true", "attack-known-sources-max = 500",
-        "attack-known-sources-ttl-hours = 24");
+        "attack-known-sources-ttl-hours = 24", "attack-known-source-min-play-seconds = 60",
+        "attack-known-source-max-per-account = 5");
 
     assertTrue(config.validate());
     assertEquals(new AttackModeSettings(HandshakeHosts.Mode.ENFORCE, 50, 30_000, 600_000, 1_500,
-        8_000, 3, true, 500, 24L * 3_600_000), config.getAttackModeSettings());
+        8_000, 3, true, 500, 24L * 3_600_000, 60_000, 5), config.getAttackModeSettings());
   }
 
   @Test
@@ -137,6 +139,10 @@ class AttackModeConfigTest {
     assertFalse(read(dir, "attack-known-sources-ttl-hours = 0").validate());
     assertFalse(read(dir, "attack-known-sources-save-seconds = 0").validate());
     assertFalse(read(dir, "attack-known-sources-file = \"\"").validate());
+    assertFalse(read(dir, "attack-known-source-min-play-seconds = -1").validate());
+    assertTrue(read(dir, "attack-known-source-min-play-seconds = 0").validate(),
+        "0 records the network at login, as before");
+    assertFalse(read(dir, "attack-known-source-max-per-account = 0").validate());
     assertTrue(read(dir, "attack-mode = \"off\"", "attack-known-sources-max = 0").validate(),
         "the set does not matter while the mode is off");
   }

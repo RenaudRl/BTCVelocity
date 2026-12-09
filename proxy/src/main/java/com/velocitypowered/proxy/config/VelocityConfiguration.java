@@ -613,6 +613,12 @@ public final class VelocityConfiguration implements ProxyConfig {
         LOGGER.error("Invalid attack-known-sources-file: expected a file name");
         valid = false;
       }
+      if (advanced.attackKnownSourceMinPlaySeconds < 0 || advanced.attackKnownSourceMaxPerAccount < 1) {
+        LOGGER.error("Invalid attack-known-source-min-play-seconds {} or "
+            + "attack-known-source-max-per-account {}: expected at least 0 and at least 1",
+            advanced.attackKnownSourceMinPlaySeconds, advanced.attackKnownSourceMaxPerAccount);
+        valid = false;
+      }
     }
     if (advanced.attackTriggerCount < 0 || advanced.attackTriggerCount == 1) {
       // A count of networks: 1 would let a single client switch the mode on.
@@ -1109,7 +1115,9 @@ public final class VelocityConfiguration implements ProxyConfig {
         advanced.getAttackDurationSeconds() * 1_000L, advanced.getAttackHandshakeTimeoutMs(),
         advanced.getAttackLoginTimeoutMs(), advanced.getAttackConnectionRateLimit(),
         advanced.isAttackKnownSourcesOnly(), advanced.getAttackKnownSourcesMax(),
-        advanced.getAttackKnownSourcesTtlHours() * 3_600_000L);
+        advanced.getAttackKnownSourcesTtlHours() * 3_600_000L,
+        advanced.getAttackKnownSourceMinPlaySeconds() * 1_000L,
+        advanced.getAttackKnownSourceMaxPerAccount());
   }
 
   /**
@@ -2523,6 +2531,14 @@ public final class VelocityConfiguration implements ProxyConfig {
     @Expose
     private int attackKnownSourcesSaveSeconds = 300;
 
+    /** Seconds a player must stay connected after the login before its network is recorded. */
+    @Expose
+    private int attackKnownSourceMinPlaySeconds = 300;
+
+    /** The most networks one account may have recorded within the time to live. */
+    @Expose
+    private int attackKnownSourceMaxPerAccount = 3;
+
     /** New connections a source may open per window, pings included; 0 = no limit. */
     @Expose
     private int connectionRateLimit = 0;
@@ -2701,6 +2717,10 @@ public final class VelocityConfiguration implements ProxyConfig {
             String.valueOf(config.getOrElse("attack-known-sources-file", "known-sources.txt"));
         this.attackKnownSourcesSaveSeconds =
             config.getIntOrElse("attack-known-sources-save-seconds", 300);
+        this.attackKnownSourceMinPlaySeconds =
+            config.getIntOrElse("attack-known-source-min-play-seconds", 300);
+        this.attackKnownSourceMaxPerAccount =
+            config.getIntOrElse("attack-known-source-max-per-account", 3);
         this.connectionRateLimit = config.getIntOrElse("connection-rate-limit", 0);
         this.connectionRateWindowMs = config.getIntOrElse("connection-rate-window-ms", 10000);
         this.connectionRateExempt = entriesOf(config.get("connection-rate-exempt"), List.of());
@@ -2852,6 +2872,14 @@ public final class VelocityConfiguration implements ProxyConfig {
 
     public int getAttackKnownSourcesSaveSeconds() {
       return attackKnownSourcesSaveSeconds;
+    }
+
+    public int getAttackKnownSourceMinPlaySeconds() {
+      return attackKnownSourceMinPlaySeconds;
+    }
+
+    public int getAttackKnownSourceMaxPerAccount() {
+      return attackKnownSourceMaxPerAccount;
     }
 
     public int getConnectionRateLimit() {
