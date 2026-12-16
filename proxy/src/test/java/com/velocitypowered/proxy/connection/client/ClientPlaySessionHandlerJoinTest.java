@@ -23,6 +23,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.btcvelocity.proxy.security.ConnectionAdmission;
+import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
@@ -51,6 +53,10 @@ class ClientPlaySessionHandlerJoinTest {
   void setUp() {
     VelocityServer server = mock(VelocityServer.class);
     when(server.getChannelRegistrar()).thenReturn(mock(VelocityChannelRegistrar.class));
+    // plugin-channel-filter (f016e7a04) asks the admission about unknown channels: let them pass.
+    ConnectionAdmission admission = mock(ConnectionAdmission.class);
+    when(admission.checkChannel(ArgumentMatchers.anyString())).thenReturn(HandshakeHosts.Verdict.ADMIT);
+    when(server.getConnectionAdmission()).thenReturn(admission);
     player = mock(ConnectedPlayer.class);
     when(player.getProtocolVersion()).thenReturn(ProtocolVersion.MAXIMUM_VERSION);
     ClientConnectionPhase clientPhase = mock(ClientConnectionPhase.class);
