@@ -21,6 +21,7 @@ import static com.velocitypowered.proxy.protocol.util.PluginMessageUtil.construc
 
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.btcvelocity.api.event.player.TabCompleteRequestEvent;
+import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.CookieReceiveEvent;
@@ -382,7 +383,8 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     if (serverConn != null && backendConn != null) {
       if (backendConn.getState() != StateRegistry.PLAY) {
         LOGGER.warn("A plugin message was received while the backend server was not "
-            + "ready. Channel: {}. Packet discarded.", packet.getChannel());
+            + "ready. Channel: {}. Packet discarded.",
+            ConnectionAdmission.printable(packet.getChannel()));
       } else if (PluginMessageUtil.isRegister(packet) || PluginMessageUtil.isUnregister(packet)) {
         ClientChannelUpdates.handle(server, player, packet);
         backendConn.write(packet.retain());

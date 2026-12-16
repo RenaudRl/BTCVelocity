@@ -415,8 +415,14 @@ public final class ConnectionAdmission {
     }
   }
 
-  /** A host from the network, safe for the log: cut at NUL, short, printable ASCII only. */
-  static String printable(final String serverAddress) {
+  /**
+   * A name from the network (host, plugin channel), safe for the log: cut at NUL, short, printable
+   * ASCII only.
+   *
+   * @param serverAddress the name as the client sent it
+   * @return the name, safe to log
+   */
+  public static String printable(final String serverAddress) {
     final int nul = serverAddress.indexOf('\0');
     final String host = nul > -1 ? serverAddress.substring(0, nul) : serverAddress;
     final StringBuilder out = new StringBuilder(Math.min(host.length(), MAX_LOGGED_HOST_LENGTH));

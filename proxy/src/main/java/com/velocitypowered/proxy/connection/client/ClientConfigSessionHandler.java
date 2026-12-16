@@ -17,6 +17,7 @@
 
 package com.velocitypowered.proxy.connection.client;
 
+import com.btcvelocity.proxy.security.ConnectionAdmission;
 import com.btcvelocity.proxy.security.HandshakeHosts;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.CookieReceiveEvent;
@@ -171,7 +172,8 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
         // The backend connection is still being set up; there is nowhere to send this yet.
         // Queueing and flushing once the backend reaches configuration would be friendlier to mods.
         LOGGER.warn("Dropping plugin message on {} from {}: backend connection to {} not ready",
-            packet.getChannel(), player, serverConn.getServerInfo().getName());
+            ConnectionAdmission.printable(packet.getChannel()), player,
+            serverConn.getServerInfo().getName());
         return true;
       }
 

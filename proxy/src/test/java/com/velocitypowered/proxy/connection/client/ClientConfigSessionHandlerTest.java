@@ -25,16 +25,27 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.velocitypowered.api.proxy.server.ServerInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.backend.BackendConnectionPhase;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.ClientSettingsPacket;
+import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundCustomClickActionPacket;
+import com.velocitypowered.proxy.util.VelocityChannelRegistrar;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.util.ReferenceCountUtil;
+import java.net.InetSocketAddress;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -142,6 +153,56 @@ class ClientConfigSessionHandlerTest {
     assertTrue(handler.handle(settings));
     verify(player).setClientSettings(settings);
     verify(connection, never()).write(settings);
+  }
+
+  @Test
+  void aDroppedPluginMessageLogsOnlyAPrintableChannelName() throws InterruptedException {
+    // The backend connection is not ready: the message is dropped and the drop is logged. The
+    // channel name comes from the client: a line break or a color code must not reach the log.
+    final String hostile = "evil\n[FAKE] admin logged in\u001b[31m:chan" + "x".repeat(200);
+    final VelocityServerConnection inFlight = mock(VelocityServerConnection.class);
+    when(player.getConnectionInFlight()).thenReturn(inFlight);
+    when(inFlight.getConnection()).thenReturn(null);
+    when(inFlight.getServerInfo()).thenReturn(
+        new ServerInfo("lobby", new InetSocketAddress("127.0.0.1", 25565)));
+    when(server.getChannelRegistrar()).thenReturn(mock(VelocityChannelRegistrar.class));
+    final PluginMessagePacket packet = new PluginMessagePacket(hostile, Unpooled.buffer());
+
+    final List<LogEvent> events = new CopyOnWriteArrayList<>();
+    final AbstractAppender appender = new AbstractAppender("config-handler-warnings", null, null,
+        true, Property.EMPTY_ARRAY) {
+      @Override
+      public void append(final LogEvent event) {
+        events.add(event.toImmutable());
+      }
+    };
+    appender.start();
+    final org.apache.logging.log4j.core.Logger logger = (org.apache.logging.log4j.core.Logger)
+        LogManager.getLogger(ClientConfigSessionHandler.class);
+    logger.addAppender(appender);
+    final String sentinel = "sentinel-" + System.nanoTime();
+    try {
+      assertTrue(handler.handle(packet));
+      logger.warn(sentinel); // the async loggers deliver in order: everything before is in
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (events.stream().noneMatch(e -> sentinel.equals(e.getMessage().getFormattedMessage()))
+          && System.nanoTime() < deadline) {
+        Thread.sleep(20);
+      }
+    } finally {
+      logger.removeAppender(appender);
+      appender.stop();
+      ReferenceCountUtil.release(packet);
+    }
+
+    final List<String> drops = events.stream()
+        .map(e -> e.getMessage().getFormattedMessage())
+        .filter(message -> message.startsWith("Dropping plugin message"))
+        .toList();
+    assertEquals(1, drops.size(), "the drop is logged once");
+    assertFalse(drops.get(0).contains("\n"), "no line break from the client in the log line");
+    assertFalse(drops.get(0).contains("\u001b"), "no escape character from the client");
+    assertTrue(drops.get(0).length() < 200, "the channel name is cut short");
   }
 
   private MinecraftConnection backend(final StateRegistry state) {
