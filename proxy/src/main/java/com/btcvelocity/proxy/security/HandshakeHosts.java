@@ -106,13 +106,19 @@ public final class HandshakeHosts {
    * The form a host is compared in.
    *
    * @param serverAddress the host as sent by the client, or as written in the configuration
-   * @return the part before any NUL byte, without the DNS root dot, in lower case
+   * @return the part before any NUL byte or {@code ?} query, without the DNS root dot, in lower case
    */
   public static String normalize(final String serverAddress) {
     String host = serverAddress;
     final int nul = host.indexOf('\0');
     if (nul > -1) {
       host = host.substring(0, nul);
+    }
+    // Minecraft 26.4+ appends "?_o=...&_id=..." to the host; '?' is never part of a hostname.
+    // Same cut as HandshakeSessionHandler.cleanVhost, so the list judges the host the proxy uses.
+    final int query = host.indexOf('?');
+    if (query > -1) {
+      host = host.substring(0, query);
     }
     host = host.strip();
     int end = host.length();

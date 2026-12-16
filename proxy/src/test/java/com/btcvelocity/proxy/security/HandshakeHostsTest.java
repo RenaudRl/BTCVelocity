@@ -91,6 +91,19 @@ class HandshakeHostsTest {
   }
 
   @Test
+  void theQueryPropertiesOfAMinecraft264HostAreIgnored() {
+    final HandshakeHosts hosts = of(HandshakeHosts.Mode.ENFORCE);
+
+    assertEquals(ADMIT, hosts.check("play.borntocraft.net?_o=play.borntocraft.net:25565&_id=abc"),
+        "26.4 appends ?_o=...&_id=... to the host");
+    assertEquals(ADMIT, hosts.check("Play.BornToCraft.net.?_o=x"), "root dot before the query");
+    assertEquals(ADMIT, hosts.check("play.borntocraft.net?_o=x\0FML\0"), "query before the NUL tail");
+    assertEquals(REFUSE, hosts.check("203.0.113.9?_o=play.borntocraft.net"),
+        "the query does not make an unlisted host valid");
+    assertEquals(REFUSE, hosts.check("?_o=play.borntocraft.net"), "the host is what comes before the ?");
+  }
+
+  @Test
   void aConfiguredNameIsNormalizedLikeAnIncomingOne() {
     final HandshakeHosts hosts = HandshakeHosts.of(HandshakeHosts.Mode.ENFORCE,
         List.of(" Play.BornToCraft.net. "), List.of());
