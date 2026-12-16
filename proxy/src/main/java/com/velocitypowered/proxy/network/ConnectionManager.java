@@ -20,6 +20,7 @@ package com.velocitypowered.proxy.network;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.velocitypowered.api.event.proxy.ListenerBoundEvent;
 import com.velocitypowered.api.event.proxy.ListenerCloseEvent;
 import com.velocitypowered.api.network.ListenerType;
@@ -40,8 +41,13 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 import io.netty.util.concurrent.MultithreadEventExecutorGroup;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.message.ParameterizedMessageFactory;
@@ -74,6 +80,18 @@ public final class ConnectionManager {
 
   private final SeparatePoolInetNameResolver resolver;
 
+  // Sizing of the HTTP client pool (Mojang session server, plugins): internal tuning, not a
+  // player-facing or gameplay value.
+  private static final int MIN_HTTP_THREADS = 4;
+  private static final long HTTP_THREAD_KEEP_ALIVE_SECONDS = 60L;
+  private static final int HTTP_QUEUE_CAPACITY = 4096;
+  private static final long HTTP_FALLBACK_CONNECT_TIMEOUT_MS = 3000L;
+
+  /**
+   * Threads of the shared {@link HttpClient}, kept off the Netty event loops.
+   */
+  private final ExecutorService httpExecutor;
+
   /**
    * Shared {@link HttpClient} for pooled http connections.
    */
@@ -93,6 +111,19 @@ public final class ConnectionManager {
         new ServerChannelInitializer(this.server, this.server.getClientChannelHooks()));
     this.backendChannelInitializer = new BackendChannelInitializerHolder(new BackendChannelInitializer(this.server));
     this.resolver = new SeparatePoolInetNameResolver(GlobalEventExecutor.INSTANCE);
+
+    final int httpThreads = Math.max(MIN_HTTP_THREADS, Runtime.getRuntime().availableProcessors());
+    final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        httpThreads, httpThreads,
+        HTTP_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(HTTP_QUEUE_CAPACITY),
+        new ThreadFactoryBuilder()
+            .setNameFormat("Velocity HttpClient Worker - #%d")
+            .setDaemon(true)
+            .build(),
+        new ThreadPoolExecutor.AbortPolicy());
+    executor.allowCoreThreadTimeOut(true);
+    this.httpExecutor = executor;
   }
 
   public void logChannelInformation() {
@@ -324,6 +355,7 @@ public final class ConnectionManager {
   public void shutdown() {
     this.closeEndpoints(true);
 
+    this.httpExecutor.shutdown();
     this.resolver.shutdown();
   }
 
@@ -339,9 +371,17 @@ public final class ConnectionManager {
     return this.serverChannelInitializer;
   }
 
+  /**
+   * Creates an HTTP client that runs on its own threads, never on the Netty event loops, and that
+   * gives up connecting after the proxy's connect timeout.
+   *
+   * <p>Taken from Random-Beta-Testers/Velocity c13c75b84 (GPL-3.0).
+   */
   public HttpClient createHttpClient() {
+    final int timeoutMs = this.server.getConfiguration().getConnectTimeout();
     return HttpClient.newBuilder()
-        .executor(this.workerGroup)
+        .executor(this.httpExecutor)
+        .connectTimeout(Duration.ofMillis(timeoutMs > 0 ? timeoutMs : HTTP_FALLBACK_CONNECT_TIMEOUT_MS))
         .build();
   }
 
