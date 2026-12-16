@@ -149,6 +149,11 @@ public enum ProtocolUtils {
 
   public static final int DEFAULT_MAX_STRING_SIZE = 65536; // 64KiB
   private static final int DEFAULT_MAX_KEY_ARRAY_SIZE = 1024;
+  /**
+   * Default cap on the entry count of a String or VarInt array read from a packet. The largest
+   * legitimate ones (tags, command node children) stay far below it.
+   */
+  public static final int DEFAULT_MAX_ARRAY_SIZE = 65536;
   private static final int MAXIMUM_VARINT_SIZE = 5;
 
   private static final BinaryTagType<? extends BinaryTag>[] BINARY_TAG_TYPES = new BinaryTagType[] {
@@ -436,8 +441,21 @@ public enum ProtocolUtils {
    * @return an array of integers
    */
   public static int[] readIntegerArray(final ByteBuf buf) {
+    return readIntegerArray(buf, DEFAULT_MAX_ARRAY_SIZE);
+  }
+
+  /**
+   * Reads a VarInt-prefixed array of VarInt integers from the {@code buf}, refusing more than
+   * {@code cap} entries before anything is allocated.
+   *
+   * @param buf the buffer to read from
+   * @param cap the maximum number of entries to accept
+   * @return an array of integers
+   */
+  public static int[] readIntegerArray(final ByteBuf buf, final int cap) {
     int len = readVarInt(buf);
     checkFrame(len >= 0, "Got a negative-length integer array (%s)", len);
+    checkFrame(len <= cap, "Bad integer array size (got %s, maximum is %s)", len, cap);
     checkFrame(buf.isReadable(len),
         "Trying to read an array that is too long (wanted %s, only have %s)", len,
         buf.readableBytes());
@@ -571,8 +589,21 @@ public enum ProtocolUtils {
    * @return the String array from the buffer
    */
   public static String[] readStringArray(final ByteBuf buf) {
+    return readStringArray(buf, DEFAULT_MAX_ARRAY_SIZE);
+  }
+
+  /**
+   * Reads a String array from the {@code buf}, refusing more than {@code cap} entries before
+   * anything is allocated.
+   *
+   * @param buf the buffer to read from
+   * @param cap the maximum number of entries to accept
+   * @return the String array from the buffer
+   */
+  public static String[] readStringArray(final ByteBuf buf, final int cap) {
     int length = readVarInt(buf);
     checkFrame(length >= 0, "Got a negative-length array (%s)", length);
+    checkFrame(length <= cap, "Bad array size (got %s, maximum is %s)", length, cap);
     checkFrame(buf.isReadable(length),
         "Trying to read an array that is too long (wanted %s, only have %s)", length,
         buf.readableBytes());
@@ -604,8 +635,21 @@ public enum ProtocolUtils {
    * @return the Integer array from the buffer
    */
   public static int[] readVarIntArray(final ByteBuf buf) {
+    return readVarIntArray(buf, DEFAULT_MAX_ARRAY_SIZE);
+  }
+
+  /**
+   * Reads a VarInt-prefixed VarInt array from the {@code buf}, refusing more than {@code cap}
+   * entries before anything is allocated.
+   *
+   * @param buf the buffer to read from
+   * @param cap the maximum number of entries to accept
+   * @return the Integer array from the buffer
+   */
+  public static int[] readVarIntArray(final ByteBuf buf, final int cap) {
     int length = readVarInt(buf);
     checkFrame(length >= 0, "Got a negative-length array (%s)", length);
+    checkFrame(length <= cap, "Bad array size (got %s, maximum is %s)", length, cap);
     checkFrame(buf.isReadable(length),
         "Trying to read an array that is too long (wanted %s, only have %s)", length,
         buf.readableBytes());

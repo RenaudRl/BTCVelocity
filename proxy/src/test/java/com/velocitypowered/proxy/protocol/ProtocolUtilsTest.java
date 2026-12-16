@@ -20,16 +20,78 @@ package com.velocitypowered.proxy.protocol;
 import static com.velocitypowered.proxy.protocol.ProtocolUtils.encode21BitVarInt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.DecoderException;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /**
  * Protocol utils test.
  */
 public class ProtocolUtilsTest {
+
+  /** One entry more than the array cap, each entry a single byte (empty string, VarInt 0). */
+  private static ByteBuf oversizedArray() {
+    int length = ProtocolUtils.DEFAULT_MAX_ARRAY_SIZE + 1;
+    ByteBuf buf = Unpooled.buffer();
+    ProtocolUtils.writeVarInt(buf, length);
+    buf.writeZero(length);
+    return buf;
+  }
+
+  @Test
+  void rejectsStringArrayLongerThanCapBeforeReadingEntries() {
+    assertOversizedArrayRejected(ProtocolUtils::readStringArray);
+  }
+
+  @Test
+  void rejectsVarIntArrayLongerThanCapBeforeReadingEntries() {
+    assertOversizedArrayRejected(ProtocolUtils::readVarIntArray);
+  }
+
+  @Test
+  void rejectsIntegerArrayLongerThanCapBeforeReadingEntries() {
+    assertOversizedArrayRejected(ProtocolUtils::readIntegerArray);
+  }
+
+  @Test
+  void readsArraysUpToTheCap() {
+    ByteBuf buf = Unpooled.buffer();
+    ProtocolUtils.writeVarInt(buf, ProtocolUtils.DEFAULT_MAX_ARRAY_SIZE);
+    buf.writeZero(ProtocolUtils.DEFAULT_MAX_ARRAY_SIZE);
+    try {
+      assertEquals(ProtocolUtils.DEFAULT_MAX_ARRAY_SIZE, ProtocolUtils.readVarIntArray(buf).length);
+    } finally {
+      buf.release();
+    }
+  }
+
+  @Test
+  void honoursAnExplicitArrayCap() {
+    ByteBuf buf = Unpooled.buffer();
+    ProtocolUtils.writeStringArray(buf, new String[] {"a", "b", "c"});
+    try {
+      assertThrows(DecoderException.class, () -> ProtocolUtils.readStringArray(buf, 2));
+    } finally {
+      buf.release();
+    }
+  }
+
+  private static void assertOversizedArrayRejected(final Function<ByteBuf, ?> reader) {
+    ByteBuf buf = oversizedArray();
+    int lengthPrefix = ProtocolUtils.varIntBytes(ProtocolUtils.DEFAULT_MAX_ARRAY_SIZE + 1);
+    try {
+      assertThrows(DecoderException.class, () -> reader.apply(buf));
+      // Only the length prefix was consumed: no entry was read, so no array was sized from it.
+      assertEquals(lengthPrefix, buf.readerIndex());
+    } finally {
+      buf.release();
+    }
+  }
 
   @Test
   void negativeVarIntBytes() {
