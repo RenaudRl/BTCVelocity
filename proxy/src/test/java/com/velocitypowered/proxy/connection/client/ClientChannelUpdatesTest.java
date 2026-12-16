@@ -313,6 +313,8 @@ class ClientChannelUpdatesTest {
     final VelocityServerConnection backend = mock(VelocityServerConnection.class);
     final MinecraftConnection backendConnection = mock(MinecraftConnection.class);
     when(backend.ensureConnected()).thenReturn(backendConnection);
+    // A connected VelocityServerConnection exposes the same connection through both getters.
+    when(backend.getConnection()).thenReturn(backendConnection);
     when(player.getConnectionInFlight()).thenReturn(backend);
     final PluginMessagePacket packet = nulJoined("minecraft:register", "NOT VALID");
 
@@ -336,6 +338,8 @@ class ClientChannelUpdatesTest {
     final VelocityServerConnection backend = mock(VelocityServerConnection.class);
     final MinecraftConnection backendConnection = mock(MinecraftConnection.class);
     when(backend.ensureConnected()).thenReturn(backendConnection);
+    // A connected VelocityServerConnection exposes the same connection through both getters.
+    when(backend.getConnection()).thenReturn(backendConnection);
     when(player.getConnectionInFlight()).thenReturn(backend);
     final PluginMessagePacket packet = nulJoined("minecraft:register", "fabric:one-more");
 
@@ -441,6 +445,8 @@ class ClientChannelUpdatesTest {
     final VelocityServerConnection backend = mock(VelocityServerConnection.class);
     final MinecraftConnection backendConnection = mock(MinecraftConnection.class);
     when(backend.ensureConnected()).thenReturn(backendConnection);
+    // A connected VelocityServerConnection exposes the same connection through both getters.
+    when(backend.getConnection()).thenReturn(backendConnection);
     when(player.getConnectionInFlight()).thenReturn(backend);
     final PluginMessagePacket packet = nulJoined("minecraft:register", "fabric:a");
 
