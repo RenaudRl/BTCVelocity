@@ -311,7 +311,17 @@ public enum ProtocolVersion implements Ordered<@NotNull ProtocolVersion> {
   /**
    * Minecraft 26.3.
    */
-  MINECRAFT_26_3(777, "26.3");
+  MINECRAFT_26_3(777, "26.3"),
+
+  /**
+   * Minecraft 26.4.
+   */
+  MINECRAFT_26_4(778, "26.4"),
+
+  /**
+   * Minecraft 26.4.1.
+   */
+  MINECRAFT_26_4_1(779, "26.4.1");
 
   /**
    * Bitmask shift used to encode snapshot protocol versions.

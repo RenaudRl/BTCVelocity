@@ -40,6 +40,8 @@ public class ServerLoginSuccessPacket implements MinecraftPacket {
 
   private @Nullable UUID sessionId;
 
+  private byte options = ConnectionOptions.NONE; // 26.4+
+
   private static final boolean strictErrorHandling = VelocityProperties
           .readBoolean("velocity.strictErrorHandling", true);
 
@@ -83,6 +85,19 @@ public class ServerLoginSuccessPacket implements MinecraftPacket {
     this.sessionId = sessionId;
   }
 
+  /**
+   * Returns the connection options to switch on once the login is acknowledged (26.4+).
+   *
+   * @return the {@link ConnectionOptions} flags
+   */
+  public byte getOptions() {
+    return options;
+  }
+
+  public void setOptions(byte options) {
+    this.options = options;
+  }
+
   @Override
   public String toString() {
     return "ServerLoginSuccess{"
@@ -90,6 +105,7 @@ public class ServerLoginSuccessPacket implements MinecraftPacket {
         + ", username='" + username + '\''
         + ", properties='" + properties + '\''
         + ", sessionId=" + sessionId
+        + ", options=" + options
         + '}';
   }
 
@@ -117,6 +133,10 @@ public class ServerLoginSuccessPacket implements MinecraftPacket {
 
     if (version.noLessThan(ProtocolVersion.MINECRAFT_26_2)) {
       sessionId = ProtocolUtils.readUuid(buf);
+    }
+
+    if (version.noLessThan(ProtocolVersion.MINECRAFT_26_4)) {
+      this.options = buf.readByte();
     }
   }
 
@@ -160,6 +180,10 @@ public class ServerLoginSuccessPacket implements MinecraftPacket {
       }
 
       ProtocolUtils.writeUuid(buf, sessionId);
+    }
+
+    if (version.noLessThan(ProtocolVersion.MINECRAFT_26_4)) {
+      buf.writeByte(this.options);
     }
   }
 

@@ -2,23 +2,29 @@
 # For more information see: https://docs.github.com/actions/language-and-framework-guides/building-and-testing-java-with-gradle
 
 name: Java CI with Gradle
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore:
+      - dev/4.0.0
+  pull_request:
 
 # Runners GitHub standard : le cache Namespace de l'amont PaperMC exige leurs runners payants.
 jobs:
   build:
+    # Only run on PRs if the source branch is on someone else's repo
+    if: ${{ github.event_name != 'pull_request' || github.repository != github.event.pull_request.head.repo.full_name }}
     runs-on: ubuntu-22.04
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - name: Set up Gradle
-      uses: gradle/actions/setup-gradle@v4
     - name: Set up JDK 25
       uses: actions/setup-java@v6
       with:
         java-version: 25
         distribution: 'zulu'
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v6
     - name: Build with Gradle
-      run: ./gradlew build
+      run: ./gradlew build --stacktrace

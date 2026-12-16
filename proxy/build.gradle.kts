@@ -64,15 +64,6 @@ tasks {
         project.findProperty("redisContainer")?.let { systemProperty("btc.redis.container", it) }
         project.findProperty("redisPort")?.let { systemProperty("btc.redis.port", it) }
     }
-
-    withType<JavaCompile>().configureEach {
-        options.compilerArgs.addAll(
-            listOf(
-                "-Alog4j.graalvm.groupId=${project.group}",
-                "-Alog4j.graalvm.artifactId=${project.name}"
-            )
-        )
-    }
 }
 
 dependencies {
@@ -97,7 +88,8 @@ dependencies {
 
     implementation(libs.lettuce.core)
     implementation(libs.jopt)
-    implementation(libs.terminalconsoleappender)
+    implementation(platform(libs.pearl.bom))
+    implementation(libs.pearl.console.log4j)
     implementation(libs.jline.terminal)
     implementation(libs.jline.reader)
     runtimeOnly(libs.jline.terminal.jni)
@@ -123,5 +115,4 @@ dependencies {
     testImplementation(libs.mockito)
 
     annotationProcessor(libs.auto.service)
-    annotationProcessor(libs.log4j.core)
 }
