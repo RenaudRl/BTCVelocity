@@ -19,7 +19,10 @@ package com.velocitypowered.proxy.protocol.netty;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.packet.LegacyPingPacket;
@@ -29,6 +32,7 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -73,17 +77,67 @@ class LegacyPingDecoderTest {
     assertPassedThrough(frame);
   }
 
+  // FE and FE 01 are complete legacy pings but also the first bytes of a fragmented 254-byte modern
+  // frame: the decoder waits a grace period for more bytes before answering as a legacy ping
+  // (upstream PR #1908).
+  private static final byte[] FRAGMENTED_MODERN_FRAME = {(byte) 0xFE, 0x01, 0x00, 0x01, 0x02};
+
   @Test
-  void ping13IsDecoded() {
-    LegacyPingPacket ping = assertInstanceOf(LegacyPingPacket.class, decode(new byte[] {(byte) 0xFE}));
-    assertEquals(LegacyMinecraftPingVersion.MINECRAFT_1_3, ping.getVersion());
+  void ping13IsDecodedAfterGracePeriod() {
+    assertLegacyPingAfterGracePeriod(new byte[] {(byte) 0xFE},
+        LegacyMinecraftPingVersion.MINECRAFT_1_3);
   }
 
   @Test
-  void ping14IsDecoded() {
-    LegacyPingPacket ping = assertInstanceOf(LegacyPingPacket.class,
-        decode(new byte[] {(byte) 0xFE, 0x01}));
-    assertEquals(LegacyMinecraftPingVersion.MINECRAFT_1_4, ping.getVersion());
+  void ping14IsDecodedAfterGracePeriod() {
+    assertLegacyPingAfterGracePeriod(new byte[] {(byte) 0xFE, 0x01},
+        LegacyMinecraftPingVersion.MINECRAFT_1_4);
+  }
+
+  @Test
+  void modernFrameSplitAfterFirstByteIsPassedThrough() {
+    assertFragmentedModernFramePassedThrough(1);
+  }
+
+  @Test
+  void modernFrameSplitAfterSecondByteIsPassedThrough() {
+    assertFragmentedModernFramePassedThrough(2);
+  }
+
+  private static void assertLegacyPingAfterGracePeriod(byte[] request,
+      LegacyMinecraftPingVersion version) {
+    EmbeddedChannel channel = new EmbeddedChannel(new LegacyPingDecoder());
+    try {
+      assertFalse(channel.writeInbound(Unpooled.wrappedBuffer(request)));
+      assertNull(channel.readInbound());
+
+      channel.advanceTimeBy(1, TimeUnit.SECONDS);
+      channel.runScheduledPendingTasks();
+
+      LegacyPingPacket ping = assertInstanceOf(LegacyPingPacket.class, channel.readInbound());
+      assertEquals(version, ping.getVersion());
+      assertNull(channel.readInbound());
+    } finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  private static void assertFragmentedModernFramePassedThrough(int splitIndex) {
+    EmbeddedChannel channel = new EmbeddedChannel(new LegacyPingDecoder());
+    try {
+      assertFalse(channel.writeInbound(Unpooled.wrappedBuffer(FRAGMENTED_MODERN_FRAME, 0, splitIndex)));
+      assertTrue(channel.writeInbound(Unpooled.wrappedBuffer(FRAGMENTED_MODERN_FRAME, splitIndex,
+          FRAGMENTED_MODERN_FRAME.length - splitIndex)));
+      ByteBuf forwarded = assertInstanceOf(ByteBuf.class, channel.readInbound());
+      try {
+        assertArrayEquals(FRAGMENTED_MODERN_FRAME, ByteBufUtil.getBytes(forwarded));
+      } finally {
+        forwarded.release();
+      }
+      assertNull(channel.readInbound());
+    } finally {
+      channel.finishAndReleaseAll();
+    }
   }
 
   @Test
