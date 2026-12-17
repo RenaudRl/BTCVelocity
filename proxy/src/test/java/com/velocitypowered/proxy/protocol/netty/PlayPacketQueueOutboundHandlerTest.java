@@ -179,10 +179,7 @@ class PlayPacketQueueOutboundHandlerTest {
       channel.writeOneOutbound(new ChatAcknowledgementPacket(1));
       channel.writeOneOutbound(new ChatAcknowledgementPacket(2));
 
-      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-      while (events.isEmpty() && System.nanoTime() < deadline) {
-        Thread.sleep(20);
-      }
+      awaitDelivered(logger, events);
       assertEquals(1, events.size());
       assertEquals(Level.WARN, events.get(0).getLevel());
       final String message = events.get(0).getMessage().getFormattedMessage();
@@ -235,7 +232,7 @@ class PlayPacketQueueOutboundHandlerTest {
    * are released quietly: void promises fire nothing, and the overflow is logged once.
    */
   @Test
-  void overflowThenInactivityWithVoidPromisesRethrowsNothingAndWarnsOnce() {
+  void overflowThenInactivityWithVoidPromisesRethrowsNothingAndWarnsOnce() throws InterruptedException {
     final List<LogEvent> events = new CopyOnWriteArrayList<>();
     final AbstractAppender appender = new AbstractAppender("outbound-overflow-once", null, null, true,
         Property.EMPTY_ARRAY) {
@@ -263,12 +260,31 @@ class PlayPacketQueueOutboundHandlerTest {
       }
 
       assertEquals(1, tail.caught.size(), "nothing is rethrown on inactivity or after");
+      awaitDelivered(logger, events);
       assertEquals(1, events.size(), "one WARN for the overflow");
     } finally {
       logger.removeAppender(appender);
       appender.stop();
       channel.finishAndReleaseAll();
     }
+  }
+
+  /**
+   * The proxy logs through async loggers: a record reaches the appender on a background thread, in
+   * order. A record logged last therefore tells that every earlier one has arrived, which a plain
+   * assertion right after the call under test cannot know (it failed one run in two on a loaded runner).
+   */
+  private static void awaitDelivered(final org.apache.logging.log4j.Logger logger,
+      final List<LogEvent> events) throws InterruptedException {
+    final String marker = "delivered-" + java.util.UUID.randomUUID();
+    logger.error(marker);
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (events.stream().noneMatch(event -> event.getMessage().getFormattedMessage().contains(marker))
+        && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    assertTrue(events.removeIf(event -> event.getMessage().getFormattedMessage().contains(marker)),
+        "the log records were not delivered");
   }
 
   @Test

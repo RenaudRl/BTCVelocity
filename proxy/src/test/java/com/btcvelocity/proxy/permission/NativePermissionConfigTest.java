@@ -199,8 +199,6 @@ class NativePermissionConfigTest {
     final Path file = write(JDBC_URL, "", "no-such-scheme://:" + secret + "@cache.invalid:notaport");
     System.setProperty("btc.permissions.config", file.toString());
     final java.util.List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
-    final org.apache.logging.log4j.core.LoggerContext context =
-        (org.apache.logging.log4j.core.LoggerContext) org.apache.logging.log4j.LogManager.getContext(false);
     final String loggerName = NativePermissionService.class.getName();
     org.apache.logging.log4j.core.config.Configurator.setLevel(loggerName, org.apache.logging.log4j.Level.ALL);
     final org.apache.logging.log4j.core.appender.AbstractAppender capture =
@@ -216,8 +214,10 @@ class NativePermissionConfigTest {
           }
         };
     capture.start();
-    context.getConfiguration().getLoggerConfig(loggerName)
-        .addAppender(capture, org.apache.logging.log4j.Level.ALL, null);
+    // On the logger itself, as the proxy's own tests do: it also reaches the async loggers the proxy ships with.
+    final org.apache.logging.log4j.core.Logger logger = (org.apache.logging.log4j.core.Logger)
+        org.apache.logging.log4j.LogManager.getLogger(NativePermissionService.class);
+    logger.addAppender(capture);
     try (NativePermissionService service = new NativePermissionService()) {
       final var failure = service.load(UUID.randomUUID()).handle((snapshot, error) -> error).join();
       final String thrown = failure == null ? "" : failure.toString();
@@ -225,12 +225,28 @@ class NativePermissionConfigTest {
       assertFalse(service.health().backendAvailable());
       assertFalse(String.valueOf(service.health().lastFailureReason()).contains(secret));
     } finally {
-      context.getConfiguration().getLoggerConfig(loggerName).removeAppender(capture.getName());
+      awaitDelivered(logger, logged);
+      logger.removeAppender(capture);
       capture.stop();
     }
 
     assertFalse(logged.isEmpty(), "the failure must be logged so the test observes something");
     logged.forEach(line -> assertFalse(line.contains(secret), "secret found in a log record"));
+  }
+
+  /**
+   * The proxy logs through async loggers, which hand every record to a background thread. Records are
+   * delivered in order, so a record logged last tells that every earlier one has arrived.
+   */
+  private static void awaitDelivered(final org.apache.logging.log4j.Logger logger,
+      final java.util.List<String> logged) throws InterruptedException {
+    final String marker = "delivered-" + UUID.randomUUID();
+    logger.error(marker);
+    final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+    while (logged.stream().noneMatch(line -> line.contains(marker)) && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    assertTrue(logged.removeIf(line -> line.contains(marker)), "the log records were not delivered");
   }
 
   @Test
