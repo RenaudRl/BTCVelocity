@@ -432,7 +432,8 @@ attack-connection-rate-limit = 10
 # are counted as "source_refused".
 attack-known-sources-only = false
 
-# The most prefixes the set holds. When it is full the oldest one is forgotten.
+# The most prefixes the set holds. When it is full, a new prefix is refused until one has expired
+# (the set never forgets a live prefix to make room, so a flood of new networks cannot push players out).
 attack-known-sources-max = 20000
 
 # Hours a prefix stays known after its last successful login.
